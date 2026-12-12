@@ -1,0 +1,25 @@
+# Dependencies & Builds
+node_modules/
+dist/
+build/
+.expo/
+web-build/
+
+# Environment & Secrets (NEVER commit real secrets)
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Logs & Runtime Artifacts
+logs/
+*.log
+npm-debug.log*
+evals/reports/*.json
+!evals/reports/.gitkeep
+
+# OS & Editor
+.DS_Store
+.vscode/
+.idea/

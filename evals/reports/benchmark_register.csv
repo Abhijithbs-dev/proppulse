@@ -1,0 +1,3 @@
+benchmark_run_id,evaluated_agent_model,benchmark_suite_domain,suite_revision,tasks_evaluated_count,tasks_passed_count,pass_rate_percentage,tool_hallucination_rate_pct,urgent_outage_recall,position_consistency_rate,cost_per_solved_task_usd,security_audit_score,regression_verdict,benchmark_execution_date
+1,mock-deterministic-v1,PropPulse-PhotoTriage,heldout-2026-12-12-v1,10,9,90,,1,,0,94,Inconclusive,2026-12-12
+2,mock-deterministic-v1,PropPulse-ResidentCopilot,heldout-2026-12-12-v1,6,6,100,0,,1,0,94,Improved with evidence,2026-12-12

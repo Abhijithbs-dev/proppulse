@@ -1,0 +1,31 @@
+{
+  "name": "@proppulse/mfe-shell",
+  "version": "1.0.0",
+  "private": true,
+  "main": "src/index.ts",
+  "scripts": {
+    "start": "expo start",
+    "web": "expo start --web",
+    "android": "expo start --android",
+    "export:web": "expo export --platform web",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@expo/metro-runtime": "~4.0.1",
+    "@proppulse/mfe-gatepass": "*",
+    "@proppulse/mfe-maintenance": "*",
+    "@proppulse/mfe-rent": "*",
+    "@proppulse/shared": "*",
+    "expo": "^52.0.38",
+    "expo-status-bar": "~2.0.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "react-native": "0.76.7",
+    "react-native-web": "~0.19.13",
+    "three": "^0.169.0"
+  },
+  "devDependencies": {
+    "@types/react": "~18.3.12",
+    "@types/three": "^0.169.0"
+  }
+}

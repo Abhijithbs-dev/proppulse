@@ -1,0 +1,71 @@
+{
+  "id": null,
+  "uid": "proppulse-live-ops",
+  "title": "PropPulse Live Ops",
+  "tags": ["proppulse", "hackathon", "observability"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "BFF Request Rate (req/s)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum(rate(proppulse_http_requests_total[1m])) by (route, status)",
+          "legendFormat": "{{route}} ({{status}})"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Redis Cache Hit Ratio (%)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "expr": "100 * sum(rate(proppulse_cache_requests_total{result=\"hit\"}[5m])) / clamp_min(sum(rate(proppulse_cache_requests_total[5m])), 1)",
+          "legendFormat": "Cache Hit %"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "percent", "min": 0, "max": 100 }
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "P95 HTTP Latency (seconds)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(proppulse_http_request_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "P95 Latency"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Outbox Events Published & Urgent Outages",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "targets": [
+        {
+          "expr": "sum(increase(proppulse_outbox_events_published_total[5m])) by (event_type)",
+          "legendFormat": "Outbox: {{event_type}}"
+        },
+        {
+          "expr": "sum(increase(proppulse_urgent_outage_tickets_total[5m])) by (category)",
+          "legendFormat": "Urgent Outage: {{category}}"
+        },
+        {
+          "expr": "sum(increase(proppulse_security_blocked_total[5m])) by (reason)",
+          "legendFormat": "Security Block: {{reason}}"
+        }
+      ]
+    }
+  ]
+}

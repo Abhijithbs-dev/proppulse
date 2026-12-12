@@ -1,0 +1,43 @@
+{
+  "name": "proppulse",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PropPulse — Apartment Maintenance, Smart Scheduler, Rent & Expense Ledger, and Visitor QR Pass Platform (ICTAK RCG Project #16)",
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "services/*",
+    "evals"
+  ],
+  "scripts": {
+    "infra:up": "docker compose -f infra/docker-compose.yml up -d",
+    "infra:down": "docker compose -f infra/docker-compose.yml down",
+    "infra:logs": "docker compose -f infra/docker-compose.yml logs -f",
+    "infra:verify": "node scripts/verify-infra.mjs",
+    "dev:backend": "npm run dev --workspace=@proppulse/core-api & npm run dev --workspace=@proppulse/bff & npm run dev --workspace=@proppulse/worker",
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "eslint .",
+    "test": "npm run test --workspaces --if-present",
+    "eval:ai": "npm run eval:ai --workspace=@proppulse/evals",
+    "test:redteam": "node scripts/redteam-verify.mjs",
+    "security:check": "node scripts/security-check.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.20.0",
+    "eslint": "^9.20.0",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.24.0"
+  },
+  "overrides": {
+    "tar": "^8.1.7",
+    "@xmldom/xmldom": "^0.9.12",
+    "minimatch": "^11.0.12",
+    "image-size": "^2.3.0",
+    "postcss": "^8.5.35"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=9.0.0"
+  }
+}

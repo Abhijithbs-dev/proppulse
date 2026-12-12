@@ -1,0 +1,14 @@
+{
+  "expo": {
+    "name": "PropPulse",
+    "slug": "proppulse",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "platforms": ["web", "android", "ios"],
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    }
+  }
+}

@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://proppulse.local/schemas/benchmark-run.schema.json",
+  "title": "PropPulse AI Agent Benchmark Run",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "benchmark_run_id",
+    "evaluated_agent_model",
+    "benchmark_suite_domain",
+    "suite_revision",
+    "tasks_evaluated_count",
+    "tasks_passed_count",
+    "tasks_failed_count",
+    "tasks_skipped_count",
+    "pass_rate_percentage",
+    "tool_calls_total",
+    "tool_calls_invalid",
+    "tool_hallucination_rate_pct",
+    "average_tokens_per_task",
+    "total_run_cost_usd",
+    "cost_per_solved_task_usd",
+    "regression_verdict",
+    "evaluation_lead",
+    "audit_reference",
+    "target_architecture",
+    "benchmark_execution_date"
+  ],
+  "properties": {
+    "benchmark_run_id": { "type": "integer", "minimum": 1 },
+    "baseline_run_id": { "type": ["integer", "null"], "minimum": 1 },
+    "evaluated_agent_model": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "benchmark_suite_domain": {
+      "type": "string",
+      "enum": [
+        "PropPulse-PhotoTriage",
+        "PropPulse-ResidentCopilot",
+        "PropPulse-E2E-Agentic",
+        "SWE-bench Verified",
+        "WebArena",
+        "AgentBench",
+        "HumanEval-Rust",
+        "Web3AuditBench"
+      ]
+    },
+    "suite_revision": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "tasks_evaluated_count": { "type": "integer", "minimum": 0 },
+    "tasks_passed_count": { "type": "integer", "minimum": 0 },
+    "tasks_failed_count": { "type": "integer", "minimum": 0 },
+    "tasks_skipped_count": { "type": "integer", "minimum": 0 },
+    "pass_rate_percentage": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+    "tool_calls_total": { "type": "integer", "minimum": 0 },
+    "tool_calls_invalid": { "type": "integer", "minimum": 0 },
+    "tool_hallucination_rate_pct": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+    "urgent_outage_recall": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+    "position_consistency_rate": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+    "average_tokens_per_task": { "type": "integer", "minimum": 0 },
+    "total_run_cost_usd": { "type": "number", "minimum": 0 },
+    "cost_per_solved_task_usd": { "type": ["number", "null"], "minimum": 0 },
+    "security_audit_score": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+    "regression_verdict": {
+      "type": "string",
+      "enum": [
+        "Improved with evidence",
+        "No demonstrated change",
+        "Regressed with evidence",
+        "Inconclusive"
+      ]
+    },
+    "evaluation_lead": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "audit_reference": { "type": "string", "minLength": 1, "maxLength": 255 },
+    "target_architecture": { "type": "string", "minLength": 1, "maxLength": 255 },
+    "benchmark_execution_date": { "type": "string", "format": "date" }
+  }
+}

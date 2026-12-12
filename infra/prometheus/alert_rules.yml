@@ -1,0 +1,25 @@
+groups:
+  - name: proppulse_alerts
+    rules:
+      - alert: UrgentOutageDetected
+        expr: increase(proppulse_urgent_outage_tickets_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Urgent water/power outage ticket detected"
+          description: "AI Photo Triage flagged an URGENT_OUTAGE work order in the last 5 minutes."
+
+      - alert: HighErrorRate
+        expr: |
+          (
+            sum(rate(proppulse_http_requests_total{status=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(proppulse_http_requests_total[5m])), 1)
+          ) > 0.05
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High 5xx error rate on PropPulse BFF/Core API"
+          description: "5xx error ratio exceeded 5% over 1 minute."
