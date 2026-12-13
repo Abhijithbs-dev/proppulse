@@ -7,6 +7,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   UIManager,
   View,
@@ -21,11 +22,17 @@ interface InvoiceDto {
   rent_amount: string;
   maintenance_amount: string;
   utility_amount: string;
+  water_amount?: string;
+  electricity_amount?: string;
   repair_amount: string;
   tax_amount: string;
   total_amount: string;
   status: 'PAID' | 'UNPAID';
   receipt_number: string | null;
+  is_vacation_adjusted?: boolean;
+  admin_adjustment_note?: string | null;
+  on_vacation?: boolean;
+  vacation_note?: string | null;
 }
 
 interface ExpenseBreakdownRow {
@@ -60,10 +67,13 @@ export function RentMfe({ bffBaseUrl, token, onNotify }: RentMfeProps) {
   const [yearlyRows, setYearlyRows] = useState<YearlyTotalRow[]>([]);
   const [aiAnalysis, setAiAnalysis] = useState<MonthlyPaymentAnalysis | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [onVacation, setOnVacation] = useState(false);
+  const [vacationNote, setVacationNote] = useState('');
+  const [savingVacation, setSavingVacation] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
-      const [invRes, sumRes, aiRes] = await Promise.all([
+      const [invRes, sumRes, aiRes, vacRes] = await Promise.all([
         rentFetch<{ invoices: InvoiceDto[] }>(bffBaseUrl, token, '/bff/invoices'),
         rentFetch<{ monthlyBreakdown: ExpenseBreakdownRow[]; yearlyTotals: YearlyTotalRow[] }>(
           bffBaseUrl,
@@ -75,8 +85,17 @@ export function RentMfe({ bffBaseUrl, token, onNotify }: RentMfeProps) {
           token,
           '/bff/expenses/ai-analysis?year=2026&month=12',
         ),
+        rentFetch<{ onVacation: boolean; vacationNote: string | null }>(
+          bffBaseUrl,
+          token,
+          '/bff/profile/vacation',
+        ).catch(() => null),
       ]);
       setInvoices(invRes.invoices);
+      if (vacRes) {
+        setOnVacation(Boolean(vacRes.onVacation));
+        setVacationNote(vacRes.vacationNote ?? '');
+      }
       setMonthlyRows(sumRes.monthlyBreakdown);
       setYearlyRows(sumRes.yearlyTotals);
       setAiAnalysis(aiRes);
@@ -88,6 +107,36 @@ export function RentMfe({ bffBaseUrl, token, onNotify }: RentMfeProps) {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  async function saveVacationMode(nextState?: boolean) {
+    const targetVacation = nextState ?? onVacation;
+    setSavingVacation(true);
+    try {
+      await rentFetch<{ onVacation: boolean; vacationNote: string | null }>(
+        bffBaseUrl,
+        token,
+        '/bff/profile/vacation',
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            onVacation: targetVacation,
+            vacationNote: vacationNote.trim() || undefined,
+          }),
+        },
+      );
+      setOnVacation(targetVacation);
+      const msg = targetVacation
+        ? 'Vacation Mode enabled — Admin will see this for utility bill adjustments.'
+        : 'Vacation Mode cleared.';
+      setStatusMsg(msg);
+      onNotify?.(msg);
+      await loadData();
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Failed updating vacation mode');
+    } finally {
+      setSavingVacation(false);
+    }
+  }
 
   async function payInvoice(invoiceId: string) {
     try {
@@ -149,6 +198,46 @@ export function RentMfe({ bffBaseUrl, token, onNotify }: RentMfeProps) {
           <Text style={styles.bannerText}>{statusMsg}</Text>
         </View>
       ) : null}
+
+      {/* Compact Vacation Mode Toggle Card */}
+      <View style={styles.vacationCard}>
+        <View style={styles.rowBetween}>
+          <View style={styles.flex1}>
+            <Text style={styles.eyebrow}>AWAY FROM HOME</Text>
+            <Text style={styles.vacationTitle}>
+              Vacation Mode: {onVacation ? 'ACTIVE' : 'OFF'}
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={[styles.vacationToggleBtn, onVacation && styles.vacationToggleBtnActive]}
+            disabled={savingVacation}
+            onPress={() => void saveVacationMode(!onVacation)}
+          >
+            <Text style={[styles.vacationToggleText, onVacation && styles.vacationToggleTextActive]}>
+              {onVacation ? 'Clear Vacation' : 'Flag Vacation'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+        <View style={styles.row}>
+          <TextInput
+            style={[styles.input, styles.flex1]}
+            value={vacationNote}
+            onChangeText={setVacationNote}
+            maxLength={200}
+            placeholder="Optional travel dates / note (e.g. Away Dec 15–28)"
+            placeholderTextColor={C.textMuted}
+          />
+          <TouchableOpacity
+            style={styles.secondaryBtn}
+            disabled={savingVacation}
+            onPress={() => void saveVacationMode(onVacation)}
+          >
+            <Text style={styles.secondaryBtnText}>
+              {savingVacation ? 'Saving...' : 'Save Note'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
 
       {/* Top KPI Strip */}
       {aiAnalysis ? (
@@ -244,19 +333,28 @@ export function RentMfe({ bffBaseUrl, token, onNotify }: RentMfeProps) {
                   <Text style={styles.invTitle}>
                     {inv.billing_month} — ₹{inv.total_amount}
                   </Text>
-                  <Text
-                    style={[
-                      styles.badge,
-                      inv.status === 'PAID' ? styles.badgePaid : styles.badgeUnpaid,
-                    ]}
-                  >
-                    {inv.status}
-                  </Text>
+                  <View style={styles.row}>
+                    {inv.is_vacation_adjusted ? (
+                      <Text style={[styles.badge, styles.badgeAdjusted]}>VACATION ADJUSTED</Text>
+                    ) : null}
+                    <Text
+                      style={[
+                        styles.badge,
+                        inv.status === 'PAID' ? styles.badgePaid : styles.badgeUnpaid,
+                      ]}
+                    >
+                      {inv.status}
+                    </Text>
+                  </View>
                 </View>
                 <Text style={styles.meta}>
-                  Rent ₹{inv.rent_amount} • Maint ₹{inv.maintenance_amount} • Util ₹
-                  {inv.utility_amount} • Repair ₹{inv.repair_amount} • Tax ₹{inv.tax_amount}
+                  Rent ₹{inv.rent_amount} • Maint ₹{inv.maintenance_amount} • Water ₹
+                  {inv.water_amount ?? '0.00'} • Electricity ₹{inv.electricity_amount ?? '0.00'} •
+                  Repair ₹{inv.repair_amount} • Tax ₹{inv.tax_amount}
                 </Text>
+                {inv.admin_adjustment_note ? (
+                  <Text style={styles.adminNote}>Admin Note: {inv.admin_adjustment_note}</Text>
+                ) : null}
                 <View style={styles.row}>
                   {inv.status === 'UNPAID' ? (
                     <TouchableOpacity
@@ -505,7 +603,47 @@ const styles = StyleSheet.create({
   },
   badgePaid: { backgroundColor: C.successSubtle, color: C.successText },
   badgeUnpaid: { backgroundColor: C.warningSubtle, color: C.warningText },
+  badgeAdjusted: { backgroundColor: C.accentSubtle, color: C.accent },
   meta: { color: C.textMuted, fontSize: 12, fontVariant: ['tabular-nums'], lineHeight: 17 },
+  adminNote: { color: C.textSecondary, fontSize: 12, fontStyle: 'italic' },
+  vacationCard: {
+    backgroundColor: C.bgSurface,
+    borderRadius: R.card,
+    borderWidth: 1,
+    borderColor: C.borderSubtle,
+    padding: 14,
+    gap: 10,
+  },
+  vacationTitle: { color: C.textPrimary, fontSize: 14, fontWeight: '700' },
+  vacationToggleBtn: {
+    minHeight: 36,
+    paddingHorizontal: 14,
+    justifyContent: 'center',
+    borderRadius: R.pill,
+    backgroundColor: C.bgInput,
+    borderWidth: 1,
+    borderColor: C.borderDefault,
+  },
+  vacationToggleBtnActive: {
+    backgroundColor: C.accentSolid,
+    borderColor: C.accent,
+  },
+  vacationToggleText: { color: C.textSecondary, fontSize: 12, fontWeight: '700' },
+  vacationToggleTextActive: { color: C.textInverse },
+  input: {
+    minHeight: PropPulseTheme.touch.minHeight,
+    backgroundColor: C.bgInput,
+    color: C.textPrimary,
+    borderWidth: 1,
+    borderColor: C.borderSubtle,
+    borderBottomWidth: 1.5,
+    borderBottomColor: C.borderDefault,
+    borderRadius: R.control,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 13,
+    minWidth: 180,
+  },
   primaryBtn: {
     minHeight: PropPulseTheme.touch.minHeight,
     backgroundColor: C.accentSolid,

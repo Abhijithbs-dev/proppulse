@@ -107,3 +107,28 @@ export interface NotificationRecord {
   status: string;
   createdAt: string;
 }
+
+export interface VacationStatus {
+  onVacation: boolean;
+  vacationNote: string | null;
+}
+
+export interface RentInvoice {
+  id: string;
+  unitId: string;
+  residentId: string;
+  billingMonth: string;
+  rentAmount: number;
+  maintenanceAmount: number;
+  utilityAmount: number;
+  waterAmount: number;
+  electricityAmount: number;
+  repairAmount: number;
+  taxAmount: number;
+  totalAmount: number;
+  isVacationAdjusted: boolean;
+  adminAdjustmentNote: string | null;
+  status: 'UNPAID' | 'PAID';
+  dueDate: string;
+  createdAt: string;
+}

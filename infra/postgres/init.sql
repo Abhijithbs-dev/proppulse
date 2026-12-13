@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS users (
   work_hours_start             TIME NOT NULL DEFAULT '09:00',
   work_hours_end               TIME NOT NULL DEFAULT '18:00',
   address                      TEXT NULL,
+  on_vacation                  BOOLEAN NOT NULL DEFAULT FALSE,
+  vacation_note                VARCHAR(200) NULL,
   is_active                    BOOLEAN NOT NULL DEFAULT TRUE,
   created_at                   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -110,13 +112,17 @@ CREATE TABLE IF NOT EXISTS rent_invoices (
   unit_id            UUID NOT NULL REFERENCES units(id) ON DELETE CASCADE,
   resident_id        UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   billing_month      VARCHAR(7) NOT NULL,
-  rent_amount        NUMERIC(10,2) NOT NULL,
-  maintenance_amount NUMERIC(10,2) NOT NULL,
-  utility_amount     NUMERIC(10,2) NOT NULL DEFAULT 0.00,
-  repair_amount      NUMERIC(10,2) NOT NULL DEFAULT 0.00,
-  tax_amount         NUMERIC(10,2) NOT NULL DEFAULT 0.00,
-  total_amount       NUMERIC(10,2) NOT NULL,
-  status             VARCHAR(20) NOT NULL CHECK (status IN ('UNPAID', 'PAID')),
+  rent_amount           NUMERIC(10,2) NOT NULL,
+  maintenance_amount    NUMERIC(10,2) NOT NULL,
+  utility_amount        NUMERIC(10,2) NOT NULL DEFAULT 0.00,
+  water_amount          NUMERIC(10,2) NOT NULL DEFAULT 0.00,
+  electricity_amount    NUMERIC(10,2) NOT NULL DEFAULT 0.00,
+  repair_amount         NUMERIC(10,2) NOT NULL DEFAULT 0.00,
+  tax_amount            NUMERIC(10,2) NOT NULL DEFAULT 0.00,
+  total_amount          NUMERIC(10,2) NOT NULL,
+  is_vacation_adjusted  BOOLEAN NOT NULL DEFAULT FALSE,
+  admin_adjustment_note TEXT NULL,
+  status                VARCHAR(20) NOT NULL CHECK (status IN ('UNPAID', 'PAID')),
   due_date           DATE NOT NULL,
   created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT uq_invoice_unit_month UNIQUE (unit_id, billing_month)
@@ -359,6 +365,12 @@ INSERT INTO rent_invoices (id, unit_id, resident_id, billing_month, rent_amount,
   ('44444444-4444-4444-8444-444444444406', '11111111-1111-4111-8111-111111111101', '22222222-2222-4222-8222-222222222201', '2026-11', 24000.00, 3500.00, 1720.00, 0.00, 630.00, 29850.00, 'PAID', '2026-11-05'),
   ('44444444-4444-4444-8444-444444444407', '11111111-1111-4111-8111-111111111101', '22222222-2222-4222-8222-222222222201', '2026-12', 24000.00, 3500.00, 2150.00, 850.00, 783.00, 31283.00, 'UNPAID', '2026-12-15')
 ON CONFLICT (unit_id, billing_month) DO NOTHING;
+
+UPDATE rent_invoices
+SET
+  water_amount = ROUND(utility_amount * 0.35, 2),
+  electricity_amount = utility_amount - ROUND(utility_amount * 0.35, 2)
+WHERE water_amount = 0 AND electricity_amount = 0 AND utility_amount > 0;
 
 -- Seed Paid Receipts for Historical Months
 INSERT INTO rent_payments (invoice_id, resident_id, idempotency_key, amount_paid, payment_method, receipt_number, paid_at) VALUES

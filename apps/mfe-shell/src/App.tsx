@@ -20,6 +20,7 @@ import {
 import { GatePassMfe } from '@proppulse/mfe-gatepass';
 import { MaintenanceMfe } from '@proppulse/mfe-maintenance';
 import { RentMfe } from '@proppulse/mfe-rent';
+import { AdminBillingPanel } from './AdminBillingPanel';
 import { AdminUsersPanel } from './AdminUsersPanel';
 import { CommunityForumPanel } from './CommunityForumPanel';
 import { CopilotPanel } from './CopilotPanel';
@@ -45,6 +46,7 @@ type ActiveTab =
   | 'TECH_AVAILABILITY'
   | 'PEOPLE'
   | 'SCHEDULE'
+  | 'BILLING'
   | 'ADMIN_OVERVIEW'
   | 'OPS';
 
@@ -78,6 +80,7 @@ const PORTAL_NAVS: Record<JwtUserContext['role'], NavItem[]> = {
   ADMIN: [
     { id: 'PEOPLE', label: 'People & Access', shortLabel: 'People', eyebrow: 'ADMIN PORTAL', icon: 'people' },
     { id: 'SCHEDULE', label: 'World Schedule', shortLabel: 'Schedule', eyebrow: 'SHIFT PLANNER', icon: 'gear' },
+    { id: 'BILLING', label: 'Bills & Utilities', shortLabel: 'Billing', eyebrow: 'UTILITY LEDGER', icon: 'reader' },
     { id: 'FORUM', label: 'Community Forum', shortLabel: 'Forum', eyebrow: 'POST NOTICES', icon: 'reader' },
     { id: 'ADMIN_OVERVIEW', label: 'Repairs & Gate Overview', shortLabel: 'Overview', eyebrow: 'OPERATIONS', icon: 'lock' },
     { id: 'OPS', label: 'Ops', shortLabel: 'Ops', eyebrow: 'SYSTEMS', icon: 'activity' },
@@ -510,6 +513,13 @@ export function App() {
                   bffBaseUrl={BFF_BASE_URL}
                   token={token}
                   mode="SCHEDULE"
+                  onNotify={(m) => setWsBanner(m)}
+                />
+              ) : null}
+              {activeTab === 'BILLING' && user.role === 'ADMIN' ? (
+                <AdminBillingPanel
+                  bffBaseUrl={BFF_BASE_URL}
+                  token={token}
                   onNotify={(m) => setWsBanner(m)}
                 />
               ) : null}

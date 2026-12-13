@@ -14,6 +14,7 @@ import {
   DemoSwitchSchema,
   LoginSchema,
   UpdateUserSchema,
+  VacationModeSchema,
   WorldScheduleSchema,
   hashPassword,
   isValidUuid,
@@ -359,6 +360,70 @@ app.put('/bff/profile/work-life', async (req: AuthenticatedRequest, res, next) =
   }
 });
 
+app.get(
+  '/bff/profile/vacation',
+  requireRoles('RESIDENT', 'ADMIN'),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const q = await pgPool.query<{
+        id: string;
+        on_vacation: boolean;
+        vacation_note: string | null;
+      }>(`SELECT id, on_vacation, vacation_note FROM users WHERE id = $1`, [req.user!.sub]);
+      const row = q.rows[0];
+      res.json({
+        userId: row?.id ?? req.user!.sub,
+        onVacation: Boolean(row?.on_vacation),
+        vacationNote: row?.vacation_note ?? null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+app.put(
+  '/bff/profile/vacation',
+  requireRoles('RESIDENT', 'ADMIN'),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const parsed = VacationModeSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid vacation mode payload', details: parsed.error.flatten() });
+        return;
+      }
+
+      const { onVacation, vacationNote } = parsed.data;
+      const upd = await pgPool.query<{
+        id: string;
+        on_vacation: boolean;
+        vacation_note: string | null;
+      }>(
+        `UPDATE users
+         SET on_vacation = $1,
+             vacation_note = $2
+         WHERE id = $3
+         RETURNING id, on_vacation, vacation_note`,
+        [onVacation, vacationNote ?? null, req.user!.sub],
+      );
+
+      const row = upd.rows[0];
+      if (!row) {
+        res.status(404).json({ error: 'User not found' });
+        return;
+      }
+
+      res.json({
+        userId: row.id,
+        onVacation: row.on_vacation,
+        vacationNote: row.vacation_note,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
 app.put('/bff/availability/my-slots', async (req: AuthenticatedRequest, res, next) => {
   try {
     const result = await forwardToCoreApi(req, '/internal/availability/my-slots', {
@@ -658,6 +723,43 @@ app.get('/bff/invoices', async (req: AuthenticatedRequest, res, next) => {
     next(err);
   }
 });
+
+app.post(
+  '/bff/admin/invoices/generate',
+  requireRoles('ADMIN'),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const result = await forwardToCoreApi(req, '/internal/invoices/generate', {
+        method: 'POST',
+        body: req.body ?? {},
+      });
+      sendForwardResult(res, result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+app.patch(
+  '/bff/admin/invoices/:id',
+  requireRoles('ADMIN'),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const invoiceId = String(req.params.id ?? '');
+      if (!isValidUuid(invoiceId)) {
+        res.status(400).json({ error: 'Invalid invoice UUID' });
+        return;
+      }
+      const result = await forwardToCoreApi(req, `/internal/invoices/${invoiceId}`, {
+        method: 'PATCH',
+        body: req.body ?? {},
+      });
+      sendForwardResult(res, result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 app.post(
   '/bff/invoices/:id/pay',

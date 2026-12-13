@@ -1,10 +1,15 @@
-import { isValidUuid } from '@proppulse/shared';
+import {
+  GenerateInvoicesSchema,
+  PayInvoiceSchema,
+  UpdateInvoiceSchema,
+  isValidUuid,
+} from '@proppulse/shared';
 import { Router } from 'express';
 import PDFDocument from 'pdfkit';
-import { PayInvoiceSchema } from '@proppulse/shared';
 import { analyzeMonthlyPayments, type ExpenseRow } from '../ai/payment-analyzer.js';
 import { pgPool, redis } from '../lib/db.js';
 import { securityBlockedTotal } from '../lib/metrics.js';
+import { notifyResident } from '../lib/notifications.js';
 
 export const invoicesRouter = Router();
 
@@ -25,18 +30,280 @@ invoicesRouter.get('/invoices', async (req, res, next) => {
 
     const query =
       role === 'ADMIN'
-        ? `SELECT i.*, p.receipt_number, p.paid_at, p.payment_method
+        ? `SELECT i.*, un.unit_number, u.name AS resident_name, u.on_vacation, u.vacation_note,
+                  p.receipt_number, p.paid_at, p.payment_method
            FROM rent_invoices i
+           JOIN units un ON un.id = i.unit_id
+           JOIN users u ON u.id = i.resident_id
            LEFT JOIN rent_payments p ON p.invoice_id = i.id
-           ORDER BY i.billing_month DESC`
-        : `SELECT i.*, p.receipt_number, p.paid_at, p.payment_method
+           ORDER BY i.billing_month DESC, un.unit_number ASC`
+        : `SELECT i.*, un.unit_number, u.name AS resident_name, u.on_vacation, u.vacation_note,
+                  p.receipt_number, p.paid_at, p.payment_method
            FROM rent_invoices i
+           JOIN units un ON un.id = i.unit_id
+           JOIN users u ON u.id = i.resident_id
            LEFT JOIN rent_payments p ON p.invoice_id = i.id
            WHERE i.unit_id = $1
            ORDER BY i.billing_month DESC`;
 
     const result = await pgPool.query(query, role === 'ADMIN' ? [] : [unitId]);
     res.json({ invoices: result.rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+invoicesRouter.post('/invoices/generate', async (req, res, next) => {
+  try {
+    const role = String(req.headers['x-user-role'] ?? 'RESIDENT');
+    if (role !== 'ADMIN') {
+      securityBlockedTotal.inc({ reason: 'rbac' });
+      res.status(403).json({ error: 'Forbidden: admin access required' });
+      return;
+    }
+
+    const parsed = GenerateInvoicesSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid generate invoices payload', details: parsed.error.flatten() });
+      return;
+    }
+
+    const { billingMonth, waterAmount, electricityAmount, taxAmount } = parsed.data;
+    const dueDate = `${billingMonth}-10`;
+
+    const [residentsRes, existingRes] = await Promise.all([
+      pgPool.query<{
+        resident_id: string;
+        resident_name: string;
+        unit_id: string;
+        on_vacation: boolean;
+        unit_number: string;
+        monthly_rent: string;
+        monthly_maintenance: string;
+      }>(
+        `SELECT u.id AS resident_id, u.name AS resident_name, u.unit_id, u.on_vacation,
+                un.unit_number, un.monthly_rent, un.monthly_maintenance
+         FROM users u
+         JOIN units un ON un.id = u.unit_id
+         WHERE u.role = 'RESIDENT' AND u.is_active = TRUE AND u.unit_id IS NOT NULL
+         ORDER BY un.unit_number ASC`,
+      ),
+      pgPool.query<{ unit_id: string }>(
+        `SELECT unit_id FROM rent_invoices WHERE billing_month = $1`,
+        [billingMonth],
+      ),
+    ]);
+
+    const billedUnitIds = new Set(existingRes.rows.map((r) => r.unit_id));
+    const createdInvoices: unknown[] = [];
+    let skippedCount = 0;
+
+    for (const r of residentsRes.rows) {
+      if (billedUnitIds.has(r.unit_id)) {
+        skippedCount += 1;
+        continue;
+      }
+
+      const isVacationAdjusted = Boolean(r.on_vacation);
+      const water = isVacationAdjusted ? 0 : waterAmount;
+      const electricity = isVacationAdjusted ? 0 : electricityAmount;
+      const adminAdjustmentNote = isVacationAdjusted ? 'Auto-adjusted for resident vacation' : null;
+      const rent = Number(r.monthly_rent);
+      const maintenance = Number(r.monthly_maintenance);
+      const utility = Number((water + electricity).toFixed(2));
+      const repair = 0;
+      const tax = taxAmount;
+      const total = Number((rent + maintenance + utility + repair + tax).toFixed(2));
+
+      const ins = await pgPool.query(
+        `INSERT INTO rent_invoices (
+           unit_id, resident_id, billing_month,
+           rent_amount, maintenance_amount, water_amount, electricity_amount,
+           utility_amount, repair_amount, tax_amount, total_amount,
+           status, due_date, is_vacation_adjusted, admin_adjustment_note
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'UNPAID', $12, $13, $14)
+         ON CONFLICT (unit_id, billing_month) DO NOTHING
+         RETURNING *`,
+        [
+          r.unit_id,
+          r.resident_id,
+          billingMonth,
+          rent,
+          maintenance,
+          water,
+          electricity,
+          utility,
+          repair,
+          tax,
+          total,
+          dueDate,
+          isVacationAdjusted,
+          adminAdjustmentNote,
+        ],
+      );
+
+      if (ins.rows[0]) {
+        billedUnitIds.add(r.unit_id);
+        createdInvoices.push(ins.rows[0]);
+        await notifyResident({
+          userId: r.resident_id,
+          subject: `Monthly Bill Generated (${billingMonth}) — Unit ${r.unit_number}`,
+          message: isVacationAdjusted
+            ? `Your ${billingMonth} bill for ${r.unit_number} is INR ${total.toFixed(2)} (Water & Electricity waived for Vacation Mode).`
+            : `Your ${billingMonth} bill for ${r.unit_number} is INR ${total.toFixed(2)} (Water: INR ${water.toFixed(2)}, Electricity: INR ${electricity.toFixed(2)}).`,
+          eventType: 'invoice.generated',
+        });
+      } else {
+        skippedCount += 1;
+      }
+    }
+
+    res.status(201).json({
+      billingMonth,
+      createdCount: createdInvoices.length,
+      skippedCount,
+      invoices: createdInvoices,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+invoicesRouter.patch('/invoices/:id', async (req, res, next) => {
+  try {
+    const role = String(req.headers['x-user-role'] ?? 'RESIDENT');
+    if (role !== 'ADMIN') {
+      securityBlockedTotal.inc({ reason: 'rbac' });
+      res.status(403).json({ error: 'Forbidden: admin access required' });
+      return;
+    }
+
+    const invoiceId = req.params.id;
+    if (!isValidUuid(invoiceId)) {
+      res.status(400).json({ error: 'Valid invoice UUID is required' });
+      return;
+    }
+
+    const parsed = UpdateInvoiceSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid invoice update payload', details: parsed.error.flatten() });
+      return;
+    }
+
+    const data = parsed.data;
+    if (Object.keys(data).length === 0) {
+      res.status(400).json({ error: 'No updatable invoice fields provided' });
+      return;
+    }
+
+    const invRes = await pgPool.query<{
+      id: string;
+      unit_id: string;
+      unit_number: string;
+      resident_id: string;
+      billing_month: string;
+      rent_amount: string;
+      maintenance_amount: string;
+      water_amount: string;
+      electricity_amount: string;
+      repair_amount: string;
+      tax_amount: string;
+      status: string;
+      is_vacation_adjusted: boolean;
+      admin_adjustment_note: string | null;
+    }>(
+      `SELECT i.*, un.unit_number
+       FROM rent_invoices i
+       JOIN units un ON un.id = i.unit_id
+       WHERE i.id = $1`,
+      [invoiceId],
+    );
+
+    const inv = invRes.rows[0];
+    if (!inv) {
+      res.status(404).json({ error: 'Invoice not found' });
+      return;
+    }
+    if (inv.status === 'PAID') {
+      res.status(409).json({ error: 'Cannot modify an already PAID invoice' });
+      return;
+    }
+
+    const waterAmount = data.waterAmount ?? Number(inv.water_amount);
+    const electricityAmount = data.electricityAmount ?? Number(inv.electricity_amount);
+    const maintenanceAmount = data.maintenanceAmount ?? Number(inv.maintenance_amount);
+    const rentAmount = data.rentAmount ?? Number(inv.rent_amount);
+    const repairAmount = data.repairAmount ?? Number(inv.repair_amount);
+    const taxAmount = data.taxAmount ?? Number(inv.tax_amount);
+    const isVacationAdjusted = data.isVacationAdjusted ?? Boolean(inv.is_vacation_adjusted);
+    const adminAdjustmentNote =
+      data.adminAdjustmentNote !== undefined ? data.adminAdjustmentNote : inv.admin_adjustment_note;
+
+    const utilityAmount = Number((waterAmount + electricityAmount).toFixed(2));
+    const totalAmount = Number(
+      (rentAmount + maintenanceAmount + utilityAmount + repairAmount + taxAmount).toFixed(2),
+    );
+
+    const upd = await pgPool.query(
+      `UPDATE rent_invoices
+       SET water_amount = $1,
+           electricity_amount = $2,
+           maintenance_amount = $3,
+           rent_amount = $4,
+           repair_amount = $5,
+           tax_amount = $6,
+           utility_amount = $7,
+           total_amount = $8,
+           is_vacation_adjusted = $9,
+           admin_adjustment_note = $10
+       WHERE id = $11
+       RETURNING *`,
+      [
+        waterAmount,
+        electricityAmount,
+        maintenanceAmount,
+        rentAmount,
+        repairAmount,
+        taxAmount,
+        utilityAmount,
+        totalAmount,
+        isVacationAdjusted,
+        adminAdjustmentNote,
+        invoiceId,
+      ],
+    );
+
+    const updated = upd.rows[0];
+
+    await pgPool.query(
+      `INSERT INTO outbox_events (aggregate_type, aggregate_id, event_type, payload)
+       VALUES ('rent_invoice', $1, 'invoice.adjusted', $2::jsonb)`,
+      [
+        invoiceId,
+        JSON.stringify({
+          invoiceId,
+          unitId: inv.unit_id,
+          residentId: inv.resident_id,
+          billingMonth: inv.billing_month,
+          waterAmount,
+          electricityAmount,
+          utilityAmount,
+          totalAmount,
+          isVacationAdjusted,
+          adminAdjustmentNote,
+        }),
+      ],
+    );
+
+    const noteSuffix = adminAdjustmentNote ? ` Note: ${adminAdjustmentNote}` : '';
+    await notifyResident({
+      userId: inv.resident_id,
+      subject: `Bill Adjusted (${inv.billing_month}) — Unit ${inv.unit_number}`,
+      message: `Your ${inv.billing_month} invoice for ${inv.unit_number} has been updated to INR ${totalAmount.toFixed(2)} (Water: INR ${waterAmount.toFixed(2)}, Electricity: INR ${electricityAmount.toFixed(2)}).${noteSuffix}`,
+      eventType: 'invoice.adjusted',
+    });
+
+    res.json({ invoice: updated });
   } catch (err) {
     next(err);
   }

@@ -77,6 +77,7 @@ export function MaintenanceMfe({
   const [endTime, setEndTime] = useState('20:00');
   const [ratingTargetId, setRatingTargetId] = useState<string | null>(null);
   const [expandedTicketId, setExpandedTicketId] = useState<string | null>(null);
+  const [completionNotes, setCompletionNotes] = useState<Record<string, string>>({});
   const [ratingValue, setRatingValue] = useState(5);
   const [ratingComment, setRatingComment] = useState('Prompt and clean repair.');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -268,13 +269,18 @@ export function MaintenanceMfe({
   async function updateTicketStatus(ticketId: string, status: 'IN_PROGRESS' | 'COMPLETED') {
     setLoading(true);
     try {
+      const note = completionNotes[ticketId]?.trim();
       const res = await bffFetch<{ nextAssignedTicketId: string | null }>(
         bffBaseUrl,
         token,
         `/bff/tickets/${ticketId}/status`,
         {
           method: 'PATCH',
-          body: JSON.stringify({ status, completionNote: 'Verified and resolved.' }),
+          body: JSON.stringify(
+            status === 'COMPLETED'
+              ? { status, completionNote: note || 'Verified and resolved.' }
+              : { status },
+          ),
         },
       );
       const msg =
@@ -674,19 +680,32 @@ export function MaintenanceMfe({
 
                   {(user.role === 'TECHNICIAN' || user.role === 'ADMIN') &&
                   t.status !== 'COMPLETED' ? (
-                    <View style={styles.row}>
-                      <TouchableOpacity
-                        style={styles.secondaryBtn}
-                        onPress={() => void updateTicketStatus(t.id, 'IN_PROGRESS')}
-                      >
-                        <Text style={styles.secondaryBtnText}>Start Work</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.primaryBtnSmall}
-                        onPress={() => void updateTicketStatus(t.id, 'COMPLETED')}
-                      >
-                        <Text style={styles.primaryBtnText}>Mark Completed</Text>
-                      </TouchableOpacity>
+                    <View style={styles.completionBox}>
+                      {t.status === 'IN_PROGRESS' ? (
+                        <TextInput
+                          style={styles.input}
+                          value={completionNotes[t.id] ?? ''}
+                          onChangeText={(val) =>
+                            setCompletionNotes((prev) => ({ ...prev, [t.id]: val }))
+                          }
+                          placeholder="Completion Note (optional, e.g. Replaced valve & tested)"
+                          placeholderTextColor={C.textMuted}
+                        />
+                      ) : null}
+                      <View style={styles.row}>
+                        <TouchableOpacity
+                          style={styles.secondaryBtn}
+                          onPress={() => void updateTicketStatus(t.id, 'IN_PROGRESS')}
+                        >
+                          <Text style={styles.secondaryBtnText}>Start Work</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.primaryBtnSmall}
+                          onPress={() => void updateTicketStatus(t.id, 'COMPLETED')}
+                        >
+                          <Text style={styles.primaryBtnText}>Mark Completed</Text>
+                        </TouchableOpacity>
+                      </View>
                     </View>
                   ) : null}
 
@@ -966,6 +985,7 @@ const styles = StyleSheet.create({
   badgeNormal: { backgroundColor: C.bgSurfaceElevated, color: C.accent },
   meta: { color: C.textMuted, fontSize: 11, fontVariant: ['tabular-nums'] },
   aiNote: { color: C.successText, fontSize: 12, lineHeight: 17, marginTop: 2 },
+  completionBox: { gap: 8, marginTop: 4 },
   feedbackBox: { gap: 8, marginTop: 4 },
   reviewItem: { color: C.textSecondary, fontSize: 12, lineHeight: 18 },
   pressedScale: { transform: [{ scale: 0.985 }], opacity: 0.92 },

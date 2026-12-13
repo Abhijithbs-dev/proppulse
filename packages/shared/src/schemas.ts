@@ -160,3 +160,26 @@ export const CreateNoticeSchema = z.object({
   category: NoticeCategorySchema.default('GENERAL'),
   isPinned: z.boolean().default(false),
 });
+
+export const GenerateInvoicesSchema = z.object({
+  billingMonth: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'billingMonth must be in YYYY-MM format'),
+  waterAmount: z.number().min(0).default(450),
+  electricityAmount: z.number().min(0).default(1200),
+  taxAmount: z.number().min(0).default(250),
+});
+
+export const UpdateInvoiceSchema = z.object({
+  waterAmount: z.number().min(0).optional(),
+  electricityAmount: z.number().min(0).optional(),
+  maintenanceAmount: z.number().min(0).optional(),
+  rentAmount: z.number().min(0).optional(),
+  repairAmount: z.number().min(0).optional(),
+  taxAmount: z.number().min(0).optional(),
+  isVacationAdjusted: z.boolean().optional(),
+  adminAdjustmentNote: z.string().trim().max(500).nullable().optional(),
+});
+
+export const VacationModeSchema = z.object({
+  onVacation: z.boolean(),
+  vacationNote: z.string().trim().max(200).nullable().optional(),
+});

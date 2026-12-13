@@ -10,17 +10,17 @@ PropPulse routes each authenticated user into a dedicated, least-privilege works
 
 | Portal | Tabs & Capabilities |
 | :--- | :--- |
-| **Resident Portal** (`RESIDENT`) | **Repairs** (AI photo triage, auto-assigned technician & slot, community ratings), **Gate Pass & Packages** (1-hour single-use guest passes, courier passes, grouped `BAY-{UNIT}` pickup QR — no QR scanner exposed), **Rent & AI Audit** (itemized invoices, idempotent payments, PDF tax receipts, inflow/outflow ledger), **AI Copilot** (JWT-bound natural-language actions with scannable QR & masked Pass IDs), **Community Forum**, **Alerts** (Email & SMS notification log). |
+| **Resident Portal** (`RESIDENT`) | **Repairs** (AI photo triage, auto-assigned technician & slot, community ratings), **Gate Pass & Packages** (1-hour single-use guest passes, courier passes, grouped `BAY-{UNIT}` pickup QR — no QR scanner exposed), **Rent & AI Audit** (Vacation Mode toggle, itemized Water/Electricity/Rent/Maint/Repair/Tax invoices with Vacation Adjusted badges, idempotent payments, PDF tax receipts, inflow/outflow ledger), **AI Copilot** (JWT-bound natural-language actions with scannable QR & masked Pass IDs), **Community Forum**, **Alerts** (Email & SMS notification log). |
 | **Security Guard Portal** (`GUARD`) | **Gate Checkpoint** (camera/image/token QR scanner, walk-in guest check-in with phone & vehicle details, live entry/exit register with `Mark Exit`), **Package Bay** (parcel intake & bulk pickup verification), **Community Forum**. |
-| **Technician Portal** (`TECHNICIAN`) | **My Assigned Jobs** (prominently displays **Resident Name**, **Apartment/Unit Number**, **Tower**, and **Floor** + `Start Work` / `Mark Completed`), **Shift Availability**, **Community Forum**. |
-| **Admin Portal** (`ADMIN`) | **People & Access** (add/edit Residents, Guards, Technicians; view Email, Phone & Address; `scrypt`-encrypted passwords never exposed; Revoke/Restore access), **World Schedule** (global & per-user shift hours and slot assignment), **Community Forum** (post, pin, delete notices), **Repairs & Gate Overview**, **Ops** (Swagger, Grafana, Prometheus, alert drill). |
+| **Technician Portal** (`TECHNICIAN`) | **My Assigned Jobs** (prominently displays **Resident Name**, **Apartment/Unit Number**, **Tower**, and **Floor** + optional Completion Note & `Start Work` / `Mark Completed`), **Shift Availability**, **Community Forum**. |
+| **Admin Portal** (`ADMIN`) | **People & Access** (add/edit Residents, Guards, Technicians; view Email, Phone & Address; `scrypt`-encrypted passwords never exposed; Revoke/Restore access), **World Schedule** (global & per-user shift hours and slot assignment), **Bills & Utilities** (auto-generate monthly bills & modify Water/Electricity/Maintenance/Tax with Vacation Adjustment), **Community Forum** (post, pin, delete notices), **Repairs & Gate Overview**, **Ops** (Swagger, Grafana, Prometheus, alert drill). |
 
 ---
 
 ## 2. Technical Architecture
 
 - **Frontend (`apps/`):**
-  - `apps/mfe-shell`: Expo + React Native Web host shell (`App.tsx`), `CopilotPanel.tsx`, `AdminUsersPanel.tsx`, `CommunityForumPanel.tsx`, `NotificationsPanel.tsx`, `Pale3DBackdrop.tsx` (Three.js WebGL backdrop), and `RadixIcon.tsx`.
+  - `apps/mfe-shell`: Expo + React Native Web host shell (`App.tsx`), `CopilotPanel.tsx`, `AdminUsersPanel.tsx`, `AdminBillingPanel.tsx`, `CommunityForumPanel.tsx`, `NotificationsPanel.tsx`, `Pale3DBackdrop.tsx` (Three.js WebGL backdrop), and `RadixIcon.tsx`.
   - `apps/mfe-maintenance`: Maintenance & Smart Scheduler MFE (`index.tsx`, `TouchControls.tsx`, `api.ts`).
   - `apps/mfe-gatepass`: Gate Pass & Smart Package Bay MFE (`index.tsx`, `QrCodeView.tsx`, `QrScanner.tsx`, `api.ts`).
   - `apps/mfe-rent`: Rent Billing, PDF Receipts & AI Spend Audit MFE (`index.tsx`, `api.ts`).
@@ -31,7 +31,7 @@ PropPulse routes each authenticated user into a dedicated, least-privilege works
   - `services/core-api` (`:4001`): Core domain REST API backed by PostgreSQL, MongoDB, Redis (`GETDEL` single-use QR locks & scheduler locks), and `@google/genai` (with `AI_MODE=mock` deterministic fallback).
   - `services/worker` (`:4002`): PostgreSQL `outbox_events` (`FOR UPDATE SKIP LOCKED`) CDC poller → RabbitMQ `proppulse.events` → BFF WebSocket push.
 - **Database & Storage (`infra/postgres/init.sql`):**
-  - **PostgreSQL:** `units`, `users` (`address`, `is_active`, `scrypt` `password_hash`), `leases`, `availability_slots`, `work_orders`, `ticket_feedback`, `rent_invoices`, `rent_payments`, `expense_entries`, `outbox_events`, `ai_benchmark_runs`, `package_groups`, `package_items`, `guest_visits`, `community_notices`, `notifications`.
+  - **PostgreSQL (16 tables):** `units`, `users` (`address`, `is_active`, `on_vacation`, `vacation_note`, `scrypt` `password_hash`), `leases`, `availability_slots`, `work_orders`, `ticket_feedback`, `rent_invoices` (`water_amount`, `electricity_amount`, `is_vacation_adjusted`, `admin_adjustment_note`), `rent_payments`, `expense_entries`, `outbox_events`, `ai_benchmark_runs`, `package_groups`, `package_items`, `guest_visits`, `community_notices`, `notifications`.
   - **MongoDB:** `repair_photos`, `gate_entry_logs`, `ai_agent_logs`.
   - **Redis:** Single-use QR `jti` keys (`EX 3600` for 1-hour guest passes + atomic `GETDEL`), response cache, and scheduling locks.
 
@@ -58,7 +58,10 @@ PropPulse routes each authenticated user into a dedicated, least-privilege works
 | **Packages** | `POST /bff/packages/intake` | Guard, Admin | Log incoming parcel into `BAY-{UNIT}` consolidated bin. |
 | | `GET /bff/packages/my-group` | Resident, Guard, Admin | View waiting parcels & consolidated pickup QR. |
 | | `POST /bff/packages/collect` | Guard, Admin | Complete one-scan bulk parcel collection. |
-| **Rent & AI** | `GET /bff/invoices` | Resident, Admin | List monthly rent, maintenance, utility & repair invoices. |
+| **Rent & AI** | `GET /bff/invoices` | Resident, Admin | List monthly rent, maintenance, water, electricity, utility & repair invoices. |
+| | `POST /bff/admin/invoices/generate` | Admin | Auto-generate monthly bills for all active units (waives water/electricity when `on_vacation` is true). |
+| | `PATCH /bff/admin/invoices/:id` | Admin | Modify unpaid bill Water, Electricity, Maintenance, Rent, Repair, Tax & Vacation Adjustment; notifies resident. |
+| | `GET / PUT /bff/profile/vacation` | Resident, Admin | View or toggle resident Vacation Mode & travel note. |
 | | `POST /bff/invoices/:id/pay` | Resident | Idempotent invoice payment (`Idempotency-Key`). |
 | | `GET /bff/invoices/:id/receipt.pdf` | Resident, Admin | Download PDF tax receipt (`pdfkit`). |
 | | `GET /bff/expenses/summary` | Resident, Admin | Monthly & yearly inflow/outflow summary. |
