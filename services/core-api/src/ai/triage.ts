@@ -11,19 +11,27 @@ import { config } from '../config.js';
 import { getMongoDb } from '../lib/db.js';
 import { logger } from '../lib/logger.js';
 
+let cachedGenAi: GoogleGenAI | null = null;
+function getGenAiClient(): GoogleGenAI {
+  if (!cachedGenAi) {
+    cachedGenAi = new GoogleGenAI({ apiKey: config.geminiApiKey });
+  }
+  return cachedGenAi;
+}
+
 function deterministicFallbackTriage(title: string, description: string): AiTriageResult {
   const text = `${title} ${description}`.toLowerCase();
-  const isElectrical = /(power|outage|spark|short circuit|mcb|breaker|wiring|light|switch|voltage|ac trip)/.test(
+  const isElectrical = /\b(power|outage|spark|short circuit|mcb|breaker|wiring|light|lights|lighting|switch|switches|voltage|ac trip)\b/.test(
     text,
   );
-  const isPlumbing = /(leak|pipe|water|burst|flood|tap|sink|drain|toilet|seepage|valve|geyser)/.test(
+  const isPlumbing = /\b(leak|leaking|pipe|water|burst|flood|flooding|tap|sink|drain|toilet|seepage|valve|geyser|overflow|overflowing)\b/.test(
     text,
   );
   const isUrgent =
-    /(urgent|outage|no water|no power|blackout|burst|flooding|sparking|smoke|short circuit|main line)/.test(
+    /\b(urgent|outage|no water|no power|blackout|burst|flooding|sparking|smoke|short circuit|main line|overflowing)\b/.test(
       text,
     );
-  const isHigh = /(broken|overflow|tripping|heavy|hot|smell|blocked)/.test(text);
+  const isHigh = /\b(broken|tripping|heavy|hot|smell|blocked)\b/.test(text);
 
   const category: TicketCategory = isElectrical ? 'ELECTRICAL' : isPlumbing ? 'PLUMBING' : 'GENERAL';
   const severity: TicketSeverity = isUrgent ? 'URGENT_OUTAGE' : isHigh ? 'HIGH' : 'MEDIUM';
@@ -56,7 +64,7 @@ export async function runPhotoTriage(params: {
 
   if (!injectionFlagged && config.aiMode !== 'mock' && config.geminiApiKey) {
     try {
-      const ai = new GoogleGenAI({ apiKey: config.geminiApiKey });
+      const ai = getGenAiClient();
       const parts: Array<
         { inlineData: { mimeType: string; data: string } } | { text: string }
       > = [];
@@ -117,21 +125,22 @@ export async function runPhotoTriage(params: {
   }
 
   const latencyMs = Date.now() - start;
-  try {
-    const db = await getMongoDb();
-    await db.collection('ai_agent_logs').insertOne({
-      userId: params.userId,
-      agentType: 'PHOTO_TRIAGE',
-      redactedInputHash: `${params.title.slice(0, 40)} (${params.description.length} chars)`,
-      structuredOutput: triage,
-      latencyMs,
-      fallbackUsed: triage.fallbackUsed,
-      injectionFlagged,
-      createdAt: new Date(),
+  void getMongoDb()
+    .then((db) =>
+      db.collection('ai_agent_logs').insertOne({
+        userId: params.userId,
+        agentType: 'PHOTO_TRIAGE',
+        redactedInputHash: `${params.title.slice(0, 40)} (${params.description.length} chars)`,
+        structuredOutput: triage,
+        latencyMs,
+        fallbackUsed: triage.fallbackUsed,
+        injectionFlagged,
+        createdAt: new Date(),
+      }),
+    )
+    .catch((err) => {
+      logger.warn({ err }, 'Failed to write ai_agent_logs to MongoDB');
     });
-  } catch (err) {
-    logger.warn({ err }, 'Failed to write ai_agent_logs to MongoDB');
-  }
 
   return { triage, injectionFlagged };
 }

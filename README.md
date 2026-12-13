@@ -130,12 +130,12 @@ npm run web --workspace=@proppulse/mfe-shell
 
 ---
 
-## 6. Verification, Security & AI Evaluation Commands
+## 6. Verification, Testing, Security & AI Evaluation Commands
 
 ```bash
-npm run typecheck
-npm run lint
-npm run security:check
-npm run test:redteam
-npm run eval:ai
+npm run check          # Runs build + typecheck + lint across all workspaces
+npm test               # Runs unit tests in packages/shared (QR, magic bytes, sanitizer, scrypt)
+npm run security:check # Static secret/pattern guard, typecheck, lint, npm audit
+npm run test:redteam   # 5 automated 007 Red-Team verification tests
+npm run eval:ai        # Held-out Photo Triage & Resident Copilot AI evaluations
 ```

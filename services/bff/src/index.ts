@@ -612,7 +612,14 @@ app.post(
 // Community Forum (Notices)
 app.get('/bff/notices', async (req: AuthenticatedRequest, res, next) => {
   try {
-    const result = await forwardToCoreApi(req, '/internal/notices');
+    const { data: result, hit } = await cacheAside(
+      'bff:notices',
+      'notices',
+      60,
+      () => forwardToCoreApi(req, '/internal/notices'),
+      (r) => r.status >= 200 && r.status < 300,
+    );
+    res.setHeader('X-Cache', hit ? 'HIT' : 'MISS');
     sendForwardResult(res, result);
   } catch (err) {
     next(err);
@@ -633,6 +640,9 @@ app.post(
         method: 'POST',
         body: parsed.data,
       });
+      if (result.status >= 200 && result.status < 300) {
+        await redis.del('bff:notices').catch(() => undefined);
+      }
       sendForwardResult(res, result);
     } catch (err) {
       next(err);
@@ -653,6 +663,9 @@ app.delete(
       const result = await forwardToCoreApi(req, `/internal/notices/${noticeId}`, {
         method: 'DELETE',
       });
+      if (result.status >= 200 && result.status < 300) {
+        await redis.del('bff:notices').catch(() => undefined);
+      }
       sendForwardResult(res, result);
     } catch (err) {
       next(err);
@@ -776,6 +789,20 @@ app.post(
         method: 'POST',
         body: req.body ?? {},
       });
+      if (result.status >= 200 && result.status < 300) {
+        const currentYear = new Date().getFullYear();
+        const body = result.data as { invoice?: { unit_id?: string }; payment?: { unit_id?: string } } | null;
+        const unitIds = new Set<string>(
+          [req.user?.unitId, body?.invoice?.unit_id, body?.payment?.unit_id].filter(
+            (u): u is string => typeof u === 'string' && u.length > 0,
+          ),
+        );
+        if (unitIds.size > 0) {
+          await redis
+            .del(...Array.from(unitIds).map((uid) => `bff:expenses:summary:${uid}:${currentYear}`))
+            .catch(() => undefined);
+        }
+      }
       sendForwardResult(res, result);
     } catch (err) {
       next(err);
@@ -1105,16 +1132,22 @@ app.put('/bff/admin/schedule', sensitiveLimiter, requireRoles('ADMIN'), async (r
         return;
       }
 
-      for (const slot of data.slots!) {
-        await pgPool.query(
-          `INSERT INTO availability_slots (user_id, role, slot_date, start_time, end_time, is_booked)
-           VALUES ($1, $2, $3, $4, $5, FALSE)
-           ON CONFLICT (user_id, slot_date, start_time, end_time)
-           DO UPDATE SET updated_at = NOW()`,
-          [targetUser.id, targetUser.role, slot.slotDate, slot.startTime, slot.endTime],
-        );
-        slotsUpserted += 1;
-      }
+      const slots = data.slots!;
+      const upsertRes = await pgPool.query(
+        `INSERT INTO availability_slots (user_id, role, slot_date, start_time, end_time, is_booked)
+         SELECT $1, $2, d::date, st::time, et::time, FALSE
+         FROM unnest($3::text[], $4::text[], $5::text[]) AS t(d, st, et)
+         ON CONFLICT (user_id, slot_date, start_time, end_time)
+         DO UPDATE SET updated_at = NOW()`,
+        [
+          targetUser.id,
+          targetUser.role,
+          slots.map((s) => s.slotDate),
+          slots.map((s) => s.startTime),
+          slots.map((s) => s.endTime),
+        ],
+      );
+      slotsUpserted = upsertRes.rowCount ?? slots.length;
       await redis.del('bff:availability:slots:TECHNICIAN', 'bff:availability:slots:RESIDENT');
     }
 

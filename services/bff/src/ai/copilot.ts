@@ -11,8 +11,19 @@ import { config } from '../config.js';
 import { logger } from '../lib/logger.js';
 import { securityBlockedTotal } from '../lib/metrics.js';
 
-const mongoClient = new MongoClient(config.mongoUri);
+const mongoClient = new MongoClient(config.mongoUri, {
+  maxPoolSize: 10,
+  serverSelectionTimeoutMS: 5_000,
+});
 let cachedDb: Db | null = null;
+let cachedGenAi: GoogleGenAI | null = null;
+
+function getGenAiClient(): GoogleGenAI {
+  if (!cachedGenAi) {
+    cachedGenAi = new GoogleGenAI({ apiKey: config.geminiApiKey });
+  }
+  return cachedGenAi;
+}
 
 async function getCopilotDb(): Promise<Db> {
   if (!cachedDb) {
@@ -234,7 +245,7 @@ export async function runResidentCopilot(user: JwtUserContext, query: string) {
       fallbackUsed: true,
       injectionBlocked: true,
     };
-    await logCopilotInteraction({
+    void logCopilotInteraction({
       userId: user.sub,
       queryLength: query.length,
       structuredOutput: refusal,
@@ -251,7 +262,7 @@ export async function runResidentCopilot(user: JwtUserContext, query: string) {
 
   if (config.aiMode !== 'mock' && config.geminiApiKey) {
     try {
-      const ai = new GoogleGenAI({ apiKey: config.geminiApiKey });
+      const ai = getGenAiClient();
       const response = await ai.models.generateContent({
         model: config.geminiModel,
         contents: [
@@ -488,7 +499,7 @@ export async function runResidentCopilot(user: JwtUserContext, query: string) {
     injectionBlocked: false,
   };
 
-  await logCopilotInteraction({
+  void logCopilotInteraction({
     userId: user.sub,
     queryLength: query.length,
     structuredOutput: { toolExecuted, fallbackUsed },

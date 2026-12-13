@@ -144,15 +144,23 @@ packagesRouter.get('/my-group', async (req, res, next) => {
     );
 
     if (role === 'GUARD' || role === 'ADMIN') {
-      const enriched = await Promise.all(
-        groupRes.rows.map(async (g) => {
-          const items = await pgPool.query(
-            `SELECT * FROM package_items WHERE group_id = $1 ORDER BY received_at DESC`,
-            [g.id],
-          );
-          return { ...g, items: items.rows };
-        }),
-      );
+      const groupIds = groupRes.rows.map((g) => g.id);
+      const itemsByGroup = new Map<string, Array<Record<string, unknown>>>();
+      if (groupIds.length > 0) {
+        const allItemsRes = await pgPool.query<Record<string, unknown> & { group_id: string }>(
+          `SELECT * FROM package_items WHERE group_id = ANY($1::uuid[]) ORDER BY received_at DESC`,
+          [groupIds],
+        );
+        for (const item of allItemsRes.rows) {
+          const list = itemsByGroup.get(item.group_id) ?? [];
+          list.push(item);
+          itemsByGroup.set(item.group_id, list);
+        }
+      }
+      const enriched = groupRes.rows.map((g) => ({
+        ...g,
+        items: itemsByGroup.get(g.id) ?? [],
+      }));
       res.json({ groups: enriched });
       return;
     }

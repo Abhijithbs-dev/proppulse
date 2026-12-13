@@ -9,7 +9,7 @@ import PDFDocument from 'pdfkit';
 import { analyzeMonthlyPayments, type ExpenseRow } from '../ai/payment-analyzer.js';
 import { pgPool, redis } from '../lib/db.js';
 import { securityBlockedTotal } from '../lib/metrics.js';
-import { notifyResident } from '../lib/notifications.js';
+import { notifyResident, notifyResidentsBatch, type BatchNotificationItem } from '../lib/notifications.js';
 
 export const invoicesRouter = Router();
 
@@ -75,13 +75,16 @@ invoicesRouter.post('/invoices/generate', async (req, res, next) => {
       pgPool.query<{
         resident_id: string;
         resident_name: string;
+        email: string | null;
+        phone: string | null;
         unit_id: string;
         on_vacation: boolean;
         unit_number: string;
         monthly_rent: string;
         monthly_maintenance: string;
       }>(
-        `SELECT u.id AS resident_id, u.name AS resident_name, u.unit_id, u.on_vacation,
+        `SELECT u.id AS resident_id, u.name AS resident_name, u.email, u.phone,
+                u.unit_id, u.on_vacation,
                 un.unit_number, un.monthly_rent, un.monthly_maintenance
          FROM users u
          JOIN units un ON un.id = u.unit_id
@@ -95,14 +98,32 @@ invoicesRouter.post('/invoices/generate', async (req, res, next) => {
     ]);
 
     const billedUnitIds = new Set(existingRes.rows.map((r) => r.unit_id));
-    const createdInvoices: unknown[] = [];
     let skippedCount = 0;
+
+    const toInsert: Array<{
+      unitId: string;
+      residentId: string;
+      email: string | null;
+      phone: string | null;
+      unitNumber: string;
+      rent: number;
+      maintenance: number;
+      water: number;
+      electricity: number;
+      utility: number;
+      repair: number;
+      tax: number;
+      total: number;
+      isVacationAdjusted: boolean;
+      adminAdjustmentNote: string | null;
+    }> = [];
 
     for (const r of residentsRes.rows) {
       if (billedUnitIds.has(r.unit_id)) {
         skippedCount += 1;
         continue;
       }
+      billedUnitIds.add(r.unit_id);
 
       const isVacationAdjusted = Boolean(r.on_vacation);
       const water = isVacationAdjusted ? 0 : waterAmount;
@@ -115,47 +136,77 @@ invoicesRouter.post('/invoices/generate', async (req, res, next) => {
       const tax = taxAmount;
       const total = Number((rent + maintenance + utility + repair + tax).toFixed(2));
 
-      const ins = await pgPool.query(
+      toInsert.push({
+        unitId: r.unit_id,
+        residentId: r.resident_id,
+        email: r.email,
+        phone: r.phone,
+        unitNumber: r.unit_number,
+        rent,
+        maintenance,
+        water,
+        electricity,
+        utility,
+        repair,
+        tax,
+        total,
+        isVacationAdjusted,
+        adminAdjustmentNote,
+      });
+    }
+
+    let createdInvoices: Array<{ unit_id: string }> = [];
+    if (toInsert.length > 0) {
+      const ins = await pgPool.query<{ unit_id: string }>(
         `INSERT INTO rent_invoices (
            unit_id, resident_id, billing_month,
            rent_amount, maintenance_amount, water_amount, electricity_amount,
            utility_amount, repair_amount, tax_amount, total_amount,
            status, due_date, is_vacation_adjusted, admin_adjustment_note
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'UNPAID', $12, $13, $14)
+         )
+         SELECT uid::uuid, rid::uuid, $1, r, m, w, e, ut, rep, tx, tot, 'UNPAID', $2::date, va, note
+         FROM unnest(
+           $3::text[], $4::text[], $5::numeric[], $6::numeric[], $7::numeric[],
+           $8::numeric[], $9::numeric[], $10::numeric[], $11::numeric[], $12::numeric[],
+           $13::boolean[], $14::text[]
+         ) AS t(uid, rid, r, m, w, e, ut, rep, tx, tot, va, note)
          ON CONFLICT (unit_id, billing_month) DO NOTHING
          RETURNING *`,
         [
-          r.unit_id,
-          r.resident_id,
           billingMonth,
-          rent,
-          maintenance,
-          water,
-          electricity,
-          utility,
-          repair,
-          tax,
-          total,
           dueDate,
-          isVacationAdjusted,
-          adminAdjustmentNote,
+          toInsert.map((x) => x.unitId),
+          toInsert.map((x) => x.residentId),
+          toInsert.map((x) => x.rent),
+          toInsert.map((x) => x.maintenance),
+          toInsert.map((x) => x.water),
+          toInsert.map((x) => x.electricity),
+          toInsert.map((x) => x.utility),
+          toInsert.map((x) => x.repair),
+          toInsert.map((x) => x.tax),
+          toInsert.map((x) => x.total),
+          toInsert.map((x) => x.isVacationAdjusted),
+          toInsert.map((x) => x.adminAdjustmentNote),
         ],
       );
+      createdInvoices = ins.rows;
+      skippedCount += toInsert.length - createdInvoices.length;
 
-      if (ins.rows[0]) {
-        billedUnitIds.add(r.unit_id);
-        createdInvoices.push(ins.rows[0]);
-        await notifyResident({
-          userId: r.resident_id,
-          subject: `Monthly Bill Generated (${billingMonth}) — Unit ${r.unit_number}`,
-          message: isVacationAdjusted
-            ? `Your ${billingMonth} bill for ${r.unit_number} is INR ${total.toFixed(2)} (Water & Electricity waived for Vacation Mode).`
-            : `Your ${billingMonth} bill for ${r.unit_number} is INR ${total.toFixed(2)} (Water: INR ${water.toFixed(2)}, Electricity: INR ${electricity.toFixed(2)}).`,
+      const insertedUnits = new Set(createdInvoices.map((row) => row.unit_id));
+      const notifications: BatchNotificationItem[] = toInsert
+        .filter((x) => insertedUnits.has(x.unitId))
+        .map((x) => ({
+          userId: x.residentId,
+          email: x.email,
+          phone: x.phone,
+          subject: `Monthly Bill Generated (${billingMonth}) — Unit ${x.unitNumber}`,
+          message: x.isVacationAdjusted
+            ? `Your ${billingMonth} bill for ${x.unitNumber} is INR ${x.total.toFixed(2)} (Water & Electricity waived for Vacation Mode).`
+            : `Your ${billingMonth} bill for ${x.unitNumber} is INR ${x.total.toFixed(2)} (Water: INR ${x.water.toFixed(2)}, Electricity: INR ${x.electricity.toFixed(2)}).`,
           eventType: 'invoice.generated',
-        });
-      } else {
-        skippedCount += 1;
-      }
+        }));
+
+      await notifyResidentsBatch(notifications);
     }
 
     res.status(201).json({
@@ -402,19 +453,28 @@ invoicesRouter.post('/invoices/:id/pay', async (req, res, next) => {
 
       await client.query(`UPDATE rent_invoices SET status = 'PAID' WHERE id = $1`, [inv.id]);
 
-      const breakdown: Array<{ category: string; amount: number; notes: string }> = [
+      const breakdown = [
         { category: 'RENT', amount: Number(inv.rent_amount), notes: `Monthly rent ${inv.billing_month}` },
         { category: 'MAINTENANCE', amount: Number(inv.maintenance_amount), notes: `Society maintenance ${inv.billing_month}` },
         { category: 'UTILITY', amount: Number(inv.utility_amount), notes: `Utilities ${inv.billing_month}` },
         { category: 'REPAIR', amount: Number(inv.repair_amount), notes: `Repair charges ${inv.billing_month}` },
-      ];
+      ].filter((item) => item.amount > 0);
 
-      for (const item of breakdown) {
-        if (item.amount <= 0) continue;
+      if (breakdown.length > 0) {
         await client.query(
           `INSERT INTO expense_entries (resident_id, unit_id, entry_type, category, amount, expense_date, year, month, reference_id, notes)
-           VALUES ($1, $2, 'OUTAKE', $3, $4, CURRENT_DATE, $5, $6, $7, $8)`,
-          [inv.resident_id, inv.unit_id, item.category, item.amount, invYear, month, receiptNumber, item.notes],
+           SELECT $1, $2, 'OUTAKE', c, a, CURRENT_DATE, $3, $4, $5, n
+           FROM unnest($6::text[], $7::numeric[], $8::text[]) AS t(c, a, n)`,
+          [
+            inv.resident_id,
+            inv.unit_id,
+            invYear,
+            month,
+            receiptNumber,
+            breakdown.map((b) => b.category),
+            breakdown.map((b) => b.amount),
+            breakdown.map((b) => b.notes),
+          ],
         );
       }
 
@@ -549,23 +609,24 @@ invoicesRouter.get('/expenses/summary', async (req, res, next) => {
       return;
     }
 
-    const monthlyRes = await pgPool.query(
-      `SELECT month, entry_type, category, SUM(amount)::float AS total
-       FROM expense_entries
-       WHERE unit_id = $1 AND year = $2
-       GROUP BY month, entry_type, category
-       ORDER BY month ASC`,
-      [unitId, year],
-    );
-
-    const yearlyRes = await pgPool.query(
-      `SELECT year, entry_type, SUM(amount)::float AS total
-       FROM expense_entries
-       WHERE unit_id = $1
-       GROUP BY year, entry_type
-       ORDER BY year DESC`,
-      [unitId],
-    );
+    const [monthlyRes, yearlyRes] = await Promise.all([
+      pgPool.query(
+        `SELECT month, entry_type, category, SUM(amount)::float AS total
+         FROM expense_entries
+         WHERE unit_id = $1 AND year = $2
+         GROUP BY month, entry_type, category
+         ORDER BY month ASC`,
+        [unitId, year],
+      ),
+      pgPool.query(
+        `SELECT year, entry_type, SUM(amount)::float AS total
+         FROM expense_entries
+         WHERE unit_id = $1
+         GROUP BY year, entry_type
+         ORDER BY year DESC`,
+        [unitId],
+      ),
+    ]);
 
     res.json({
       year,
@@ -594,22 +655,23 @@ invoicesRouter.get('/expenses/ai-analysis', async (req, res, next) => {
       return;
     }
 
-    const monthRes = await pgPool.query<ExpenseRow>(
-      `SELECT id, entry_type, category, amount, to_char(expense_date, 'YYYY-MM-DD') AS expense_date,
-              year, month, notes, is_flagged_unnecessary
-       FROM expense_entries
-       WHERE unit_id = $1 AND year = $2 AND month = $3
-       ORDER BY expense_date ASC`,
-      [unitId, year, month],
-    );
-
-    const baselineRes = await pgPool.query<{ category: string; avg_amt: string }>(
-      `SELECT category, AVG(amount)::numeric(10,2) AS avg_amt
-       FROM expense_entries
-       WHERE unit_id = $1 AND entry_type = 'OUTAKE' AND NOT (year = $2 AND month = $3)
-       GROUP BY category`,
-      [unitId, year, month],
-    );
+    const [monthRes, baselineRes] = await Promise.all([
+      pgPool.query<ExpenseRow>(
+        `SELECT id, entry_type, category, amount, to_char(expense_date, 'YYYY-MM-DD') AS expense_date,
+                year, month, notes, is_flagged_unnecessary
+         FROM expense_entries
+         WHERE unit_id = $1 AND year = $2 AND month = $3
+         ORDER BY expense_date ASC`,
+        [unitId, year, month],
+      ),
+      pgPool.query<{ category: string; avg_amt: string }>(
+        `SELECT category, AVG(amount)::numeric(10,2) AS avg_amt
+         FROM expense_entries
+         WHERE unit_id = $1 AND entry_type = 'OUTAKE' AND NOT (year = $2 AND month = $3)
+         GROUP BY category`,
+        [unitId, year, month],
+      ),
+    ]);
 
     const rollingMap = new Map<string, number>();
     for (const r of baselineRes.rows) {

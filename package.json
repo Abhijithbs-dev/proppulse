@@ -18,6 +18,7 @@
     "build": "npm run build --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "eslint .",
+    "check": "npm run build && npm run typecheck && npm run lint",
     "test": "npm run test --workspaces --if-present",
     "eval:ai": "npm run eval:ai --workspace=@proppulse/evals",
     "test:redteam": "node scripts/redteam-verify.mjs",

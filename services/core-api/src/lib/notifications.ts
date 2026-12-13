@@ -41,13 +41,11 @@ export async function notifyResident({
     const safeSubject = subject.slice(0, 200);
     const safeEventType = eventType.slice(0, 64);
 
+    const channels: string[] = [];
+    const recipients: string[] = [];
     if (user.email) {
-      await pgPool.query(
-        `INSERT INTO notifications (user_id, channel, recipient, subject, message, event_type, status)
-         VALUES ($1, 'EMAIL', $2, $3, $4, $5, 'SENT')`,
-        [userId, user.email.slice(0, 160), safeSubject, message, safeEventType],
-      );
-
+      channels.push('EMAIL');
+      recipients.push(user.email.slice(0, 160));
       if (process.env.SMTP_HOST) {
         logger.info(
           { userId, eventType: safeEventType, smtpHost: process.env.SMTP_HOST },
@@ -55,16 +53,75 @@ export async function notifyResident({
         );
       }
     }
-
     if (user.phone) {
+      channels.push('SMS');
+      recipients.push(user.phone.slice(0, 160));
+    }
+
+    if (channels.length > 0) {
       await pgPool.query(
         `INSERT INTO notifications (user_id, channel, recipient, subject, message, event_type, status)
-         VALUES ($1, 'SMS', $2, $3, $4, $5, 'SENT')`,
-        [userId, user.phone.slice(0, 160), safeSubject, message, safeEventType],
+         SELECT $1, ch, rc, $2, $3, $4, 'SENT'
+         FROM unnest($5::text[], $6::text[]) AS t(ch, rc)`,
+        [userId, safeSubject, message, safeEventType, channels, recipients],
       );
     }
   } catch (err) {
     logger.error({ err, userId, eventType }, 'Failed to record resident notification');
+  }
+}
+
+export interface BatchNotificationItem {
+  userId: string;
+  email?: string | null;
+  phone?: string | null;
+  subject: string;
+  message: string;
+  eventType: string;
+}
+
+export async function notifyResidentsBatch(items: BatchNotificationItem[]): Promise<void> {
+  const userIds: string[] = [];
+  const channels: string[] = [];
+  const recipients: string[] = [];
+  const subjects: string[] = [];
+  const messages: string[] = [];
+  const eventTypes: string[] = [];
+
+  for (const item of items) {
+    if (!isValidUuid(item.userId)) continue;
+    const safeSubject = item.subject.slice(0, 200);
+    const safeEventType = item.eventType.slice(0, 64);
+    if (item.email) {
+      userIds.push(item.userId);
+      channels.push('EMAIL');
+      recipients.push(item.email.slice(0, 160));
+      subjects.push(safeSubject);
+      messages.push(item.message);
+      eventTypes.push(safeEventType);
+    }
+    if (item.phone) {
+      userIds.push(item.userId);
+      channels.push('SMS');
+      recipients.push(item.phone.slice(0, 160));
+      subjects.push(safeSubject);
+      messages.push(item.message);
+      eventTypes.push(safeEventType);
+    }
+  }
+
+  if (userIds.length === 0) return;
+
+  try {
+    await pgPool.query(
+      `INSERT INTO notifications (user_id, channel, recipient, subject, message, event_type, status)
+       SELECT uid::uuid, ch, rc, sb, msg, et, 'SENT'
+       FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[])
+         AS t(uid, ch, rc, sb, msg, et)`,
+      [userIds, channels, recipients, subjects, messages, eventTypes],
+    );
+  } catch (err) {
+    logger.error({ err, count: userIds.length }, 'Failed to batch record resident notifications');
   }
 }
 

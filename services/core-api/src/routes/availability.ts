@@ -84,18 +84,32 @@ availabilityRouter.put('/my-slots', async (req, res, next) => {
       return;
     }
 
-    for (const s of parsed.data.slots) {
+    if (parsed.data.slots.length > 0) {
       await pgPool.query(
         `INSERT INTO availability_slots (user_id, role, slot_date, start_time, end_time)
-         VALUES ($1, $2, $3::date, $4::time, $5::time)
+         SELECT $1, $2, d::date, st::time, et::time
+         FROM unnest($3::text[], $4::text[], $5::text[]) AS t(d, st, et)
          ON CONFLICT (user_id, slot_date, start_time, end_time) DO NOTHING`,
-        [userId, slotRole, s.slotDate, s.startTime, s.endTime],
+        [
+          userId,
+          slotRole,
+          parsed.data.slots.map((s) => s.slotDate),
+          parsed.data.slots.map((s) => s.startTime),
+          parsed.data.slots.map((s) => s.endTime),
+        ],
       );
-      await redis.del(
-        `availability:tech:PLUMBING:${s.slotDate}`,
-        `availability:tech:ELECTRICAL:${s.slotDate}`,
-        `availability:tech:GENERAL:${s.slotDate}`,
+      const cacheKeys = Array.from(
+        new Set(
+          parsed.data.slots.flatMap((s) => [
+            `availability:tech:PLUMBING:${s.slotDate}`,
+            `availability:tech:ELECTRICAL:${s.slotDate}`,
+            `availability:tech:GENERAL:${s.slotDate}`,
+          ]),
+        ),
       );
+      if (cacheKeys.length > 0) {
+        await redis.del(...cacheKeys);
+      }
     }
 
     // Trigger auto-match for any OPEN tickets for this resident or matching tech

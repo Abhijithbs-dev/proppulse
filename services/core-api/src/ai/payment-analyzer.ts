@@ -8,6 +8,14 @@ import { config } from '../config.js';
 import { getMongoDb } from '../lib/db.js';
 import { logger } from '../lib/logger.js';
 
+let cachedGenAi: GoogleGenAI | null = null;
+function getGenAiClient(): GoogleGenAI {
+  if (!cachedGenAi) {
+    cachedGenAi = new GoogleGenAI({ apiKey: config.geminiApiKey });
+  }
+  return cachedGenAi;
+}
+
 export interface ExpenseRow {
   id: string;
   entry_type: 'INTAKE' | 'OUTAKE';
@@ -118,7 +126,7 @@ export async function analyzeMonthlyPayments(params: {
 
   if (config.aiMode !== 'mock' && config.geminiApiKey) {
     try {
-      const ai = new GoogleGenAI({ apiKey: config.geminiApiKey });
+      const ai = getGenAiClient();
       const response = await ai.models.generateContent({
         model: config.geminiModel,
         contents: [
@@ -179,21 +187,23 @@ export async function analyzeMonthlyPayments(params: {
     fallbackUsed,
   };
 
-  try {
-    const db = await getMongoDb();
-    await db.collection('ai_agent_logs').insertOne({
-      userId: params.userId,
-      agentType: 'PAYMENT_ANALYZER',
-      redactedInputHash: `${params.year}-${params.month} (${params.monthRows.length} entries)`,
-      structuredOutput: result,
-      latencyMs: Date.now() - start,
-      fallbackUsed,
-      injectionFlagged: false,
-      createdAt: new Date(),
+  const latencyMs = Date.now() - start;
+  void getMongoDb()
+    .then((db) =>
+      db.collection('ai_agent_logs').insertOne({
+        userId: params.userId,
+        agentType: 'PAYMENT_ANALYZER',
+        redactedInputHash: `${params.year}-${params.month} (${params.monthRows.length} entries)`,
+        structuredOutput: result,
+        latencyMs,
+        fallbackUsed,
+        injectionFlagged: false,
+        createdAt: new Date(),
+      }),
+    )
+    .catch((err) => {
+      logger.warn({ err }, 'Failed to log payment analysis to MongoDB');
     });
-  } catch (err) {
-    logger.warn({ err }, 'Failed to log payment analysis to MongoDB');
-  }
 
   return result;
 }

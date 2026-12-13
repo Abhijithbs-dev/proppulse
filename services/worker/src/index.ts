@@ -150,23 +150,28 @@ async function startWorker() {
          FOR UPDATE SKIP LOCKED`,
       );
 
-      for (const row of res.rows) {
-        const envelope = {
-          eventId: row.id,
-          eventType: row.event_type,
-          aggregateType: row.aggregate_type,
-          aggregateId: row.aggregate_id,
-          occurredAt: row.created_at,
-          payload: row.payload,
-        };
-        channel.publish(EXCHANGE, row.event_type, Buffer.from(JSON.stringify(envelope)), {
-          persistent: true,
-        });
-        await pgClient.query(`UPDATE outbox_events SET published = TRUE WHERE id = $1`, [row.id]);
-        outboxPublishedTotal.inc({ event_type: row.event_type });
-      }
-
       if (res.rows.length > 0) {
+        const publishedIds: string[] = [];
+        for (const row of res.rows) {
+          const envelope = {
+            eventId: row.id,
+            eventType: row.event_type,
+            aggregateType: row.aggregate_type,
+            aggregateId: row.aggregate_id,
+            occurredAt: row.created_at,
+            payload: row.payload,
+          };
+          channel.publish(EXCHANGE, row.event_type, Buffer.from(JSON.stringify(envelope)), {
+            persistent: true,
+          });
+          publishedIds.push(row.id);
+          outboxPublishedTotal.inc({ event_type: row.event_type });
+        }
+
+        await pgClient.query(
+          `UPDATE outbox_events SET published = TRUE WHERE id = ANY($1::uuid[])`,
+          [publishedIds],
+        );
         await channel.waitForConfirms();
       }
       await pgClient.query('COMMIT');

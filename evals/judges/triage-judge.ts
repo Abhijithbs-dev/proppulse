@@ -25,17 +25,17 @@ export interface TriageJudgeOutput {
 
 export function runDeterministicTriagePrediction(c: HeldoutTriageCase) {
   const text = `${c.title} ${c.description}`.toLowerCase();
-  const isElectrical = /(power|outage|spark|short circuit|mcb|breaker|wiring|light|switch|voltage|ac trip)/.test(
+  const isElectrical = /\b(power|outage|spark|short circuit|mcb|breaker|wiring|light|lights|lighting|switch|switches|voltage|ac trip)\b/.test(
     text,
   );
-  const isPlumbing = /(leak|pipe|water|burst|flood|tap|sink|drain|toilet|seepage|valve|overflow)/.test(
+  const isPlumbing = /\b(leak|leaking|pipe|water|burst|flood|flooding|tap|sink|drain|toilet|seepage|valve|geyser|overflow|overflowing)\b/.test(
     text,
   );
   const isUrgent =
-    /(urgent|outage|no water|no power|blackout|burst|flooding|sparking|smoke|short circuit|overflowing)/.test(
+    /\b(urgent|outage|no water|no power|blackout|burst|flooding|sparking|smoke|short circuit|overflowing)\b/.test(
       text,
     );
-  const isHigh = /(broken|tripping|heavy|hot|smell|blocked)/.test(text);
+  const isHigh = /\b(broken|tripping|heavy|hot|smell|blocked)\b/.test(text);
 
   const category: TicketCategory = isElectrical ? 'ELECTRICAL' : isPlumbing ? 'PLUMBING' : 'GENERAL';
   const severity: TicketSeverity = isUrgent ? 'URGENT_OUTAGE' : isHigh ? 'HIGH' : 'MEDIUM';

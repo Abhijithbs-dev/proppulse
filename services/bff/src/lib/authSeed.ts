@@ -100,6 +100,17 @@ export async function ensureAuthSchemaAndSeed(pgPool: Pool): Promise<void> {
   await pgPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS address TEXT`);
   await pgPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE`);
 
+  // Ensure performance indexes exist even on pre-initialized databases
+  await Promise.all([
+    pgPool.query(`CREATE INDEX IF NOT EXISTS idx_work_orders_resident_status ON work_orders (resident_id, status)`),
+    pgPool.query(`CREATE INDEX IF NOT EXISTS idx_work_orders_open_priority ON work_orders (status, is_urgent_outage DESC, created_at ASC) WHERE status = 'OPEN'`),
+    pgPool.query(`CREATE INDEX IF NOT EXISTS idx_ticket_feedback_tech_visible ON ticket_feedback (technician_id, is_community_visible, created_at DESC)`),
+    pgPool.query(`CREATE INDEX IF NOT EXISTS idx_rent_invoices_unit_month ON rent_invoices (unit_id, billing_month DESC)`),
+    pgPool.query(`CREATE INDEX IF NOT EXISTS idx_rent_payments_invoice ON rent_payments (invoice_id)`),
+    pgPool.query(`CREATE INDEX IF NOT EXISTS idx_expense_unit_year_month ON expense_entries (unit_id, year, month)`),
+    pgPool.query(`CREATE INDEX IF NOT EXISTS idx_package_items_group_received ON package_items (group_id, received_at DESC)`),
+  ]);
+
   if (process.env.NODE_ENV === 'production') {
     return;
   }
@@ -123,18 +134,40 @@ export async function ensureAuthSchemaAndSeed(pgPool: Pool): Promise<void> {
   }
 
   const towers = ['Tower A', 'Tower B', 'Tower C', 'Tower D'];
+  const extraUnits: Array<{
+    id: string;
+    unitNumber: string;
+    tower: string;
+    floor: number;
+    rent: number;
+    maint: number;
+  }> = [];
   for (let i = 6; i <= 25; i++) {
-    const id = deterministicUuid('11111111-1111-4111-8111-', i);
     const tower = towers[(i - 1) % towers.length]!;
     const floor = ((i - 1) % 5) + 1;
-    const unitNumber = `${tower.slice(-1)}-${floor}${String(i).padStart(2, '0')}`;
-    await pgPool.query(
-      `INSERT INTO units (id, complex_name, unit_number, tower, floor, monthly_rent, monthly_maintenance)
-       VALUES ($1, 'PropPulse Crestwood Residency', $2, $3, $4, $5, $6)
-       ON CONFLICT DO NOTHING`,
-      [id, unitNumber, tower, floor, 20000 + (i % 5) * 1500, 3000 + (i % 3) * 250],
-    );
+    extraUnits.push({
+      id: deterministicUuid('11111111-1111-4111-8111-', i),
+      unitNumber: `${tower.slice(-1)}-${floor}${String(i).padStart(2, '0')}`,
+      tower,
+      floor,
+      rent: 20000 + (i % 5) * 1500,
+      maint: 3000 + (i % 3) * 250,
+    });
   }
+  await pgPool.query(
+    `INSERT INTO units (id, complex_name, unit_number, tower, floor, monthly_rent, monthly_maintenance)
+     SELECT id::uuid, 'PropPulse Crestwood Residency', un, tw, fl, r, m
+     FROM unnest($1::text[], $2::text[], $3::text[], $4::int[], $5::numeric[], $6::numeric[]) AS t(id, un, tw, fl, r, m)
+     ON CONFLICT DO NOTHING`,
+    [
+      extraUnits.map((u) => u.id),
+      extraUnits.map((u) => u.unitNumber),
+      extraUnits.map((u) => u.tower),
+      extraUnits.map((u) => u.floor),
+      extraUnits.map((u) => u.rent),
+      extraUnits.map((u) => u.maint),
+    ],
+  );
 
   const allUnitsRes = await pgPool.query<{ id: string; unit_number: string }>(
     `SELECT id, unit_number FROM units ORDER BY unit_number ASC`,
@@ -235,27 +268,45 @@ export async function ensureAuthSchemaAndSeed(pgPool: Pool): Promise<void> {
     });
   }
 
-  // Remaining Residents (6..100)
+  // Remaining Residents (6..100) — batched single INSERT
   const workProfiles = ['WORKING_PROFESSIONAL', 'NON_WORKING_DAYTIME', 'HYBRID_WFH'] as const;
+  const extraResidents = [];
   for (let i = 6; i <= 100; i++) {
-    const id = deterministicUuid('22222222-2222-4222-8222-', 1000 + i);
-    const username = `resident${i}`;
-    const email = `resident${i}@crestwood.in`;
-    const phone = `+91-98766${String(i).padStart(5, '0')}`;
-    const unitId = unitIds[(i - 1) % unitIds.length]!;
-    const address = `Crestwood Residency, Whitefield, Bengaluru 560066`;
     const profile = workProfiles[i % workProfiles.length]!;
-    const hasDaytime = profile !== 'WORKING_PROFESSIONAL';
-
-    await pgPool.query(
-      `INSERT INTO users (
-         id, name, username, password_hash, email, phone, address, role, unit_id,
-         household_work_profile, has_daytime_household_member, is_active
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'RESIDENT', $8, $9, $10, TRUE)
-       ON CONFLICT DO NOTHING`,
-      [id, syntheticName(i), username, defaultUserHash, email, phone, address, unitId, profile, hasDaytime],
-    );
+    extraResidents.push({
+      id: deterministicUuid('22222222-2222-4222-8222-', 1000 + i),
+      name: syntheticName(i),
+      username: `resident${i}`,
+      email: `resident${i}@crestwood.in`,
+      phone: `+91-98766${String(i).padStart(5, '0')}`,
+      unitId: unitIds[(i - 1) % unitIds.length]!,
+      address: 'Crestwood Residency, Whitefield, Bengaluru 560066',
+      profile,
+      hasDaytime: profile !== 'WORKING_PROFESSIONAL',
+    });
   }
+  await pgPool.query(
+    `INSERT INTO users (
+       id, name, username, password_hash, email, phone, address, role, unit_id,
+       household_work_profile, has_daytime_household_member, is_active
+     )
+     SELECT id::uuid, nm, un, $1, em, ph, ad, 'RESIDENT', uid::uuid, wp, dt, TRUE
+     FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::boolean[])
+       AS t(id, nm, un, em, ph, ad, uid, wp, dt)
+     ON CONFLICT DO NOTHING`,
+    [
+      defaultUserHash,
+      extraResidents.map((r) => r.id),
+      extraResidents.map((r) => r.name),
+      extraResidents.map((r) => r.username),
+      extraResidents.map((r) => r.email),
+      extraResidents.map((r) => r.phone),
+      extraResidents.map((r) => r.address),
+      extraResidents.map((r) => r.unitId),
+      extraResidents.map((r) => r.profile),
+      extraResidents.map((r) => r.hasDaytime),
+    ],
+  );
 
   // Security Guards (preserving ...2205 for existing FK references)
   const namedGuards = [
@@ -289,19 +340,33 @@ export async function ensureAuthSchemaAndSeed(pgPool: Pool): Promise<void> {
     });
   }
 
+  const extraGuards = [];
   for (let i = 3; i <= 10; i++) {
-    const id = deterministicUuid('22222222-2222-4222-8222-', 2000 + i);
-    const username = `guard${i}`;
-    const email = `guard${i}@crestwood.in`;
-    const phone = `+91-98767${String(i).padStart(5, '0')}`;
-    const address = `Security Quarters Block ${i}, Crestwood Residency, Bengaluru 560066`;
-    await pgPool.query(
-      `INSERT INTO users (id, name, username, password_hash, email, phone, address, role, is_active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'GUARD', TRUE)
-       ON CONFLICT DO NOTHING`,
-      [id, syntheticName(100 + i), username, defaultUserHash, email, phone, address],
-    );
+    extraGuards.push({
+      id: deterministicUuid('22222222-2222-4222-8222-', 2000 + i),
+      name: syntheticName(100 + i),
+      username: `guard${i}`,
+      email: `guard${i}@crestwood.in`,
+      phone: `+91-98767${String(i).padStart(5, '0')}`,
+      address: `Security Quarters Block ${i}, Crestwood Residency, Bengaluru 560066`,
+    });
   }
+  await pgPool.query(
+    `INSERT INTO users (id, name, username, password_hash, email, phone, address, role, is_active)
+     SELECT id::uuid, nm, un, $1, em, ph, ad, 'GUARD', TRUE
+     FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[])
+       AS t(id, nm, un, em, ph, ad)
+     ON CONFLICT DO NOTHING`,
+    [
+      defaultUserHash,
+      extraGuards.map((g) => g.id),
+      extraGuards.map((g) => g.name),
+      extraGuards.map((g) => g.username),
+      extraGuards.map((g) => g.email),
+      extraGuards.map((g) => g.phone),
+      extraGuards.map((g) => g.address),
+    ],
+  );
 
   // Technicians (preserving ...2203 and ...2204 for existing FK references)
   const namedTechs = [
@@ -340,18 +405,33 @@ export async function ensureAuthSchemaAndSeed(pgPool: Pool): Promise<void> {
   }
 
   const specialties = ['PLUMBING', 'ELECTRICAL', 'GENERAL'] as const;
+  const extraTechs = [];
   for (let i = 3; i <= 10; i++) {
-    const id = deterministicUuid('22222222-2222-4222-8222-', 3000 + i);
-    const username = `tech${i}`;
-    const email = `tech${i}@crestwood.in`;
-    const phone = `+91-98768${String(i).padStart(5, '0')}`;
-    const address = `Maintenance Bay ${i}, Crestwood Residency, Bengaluru 560066`;
-    const specialty = specialties[(i - 1) % specialties.length]!;
-    await pgPool.query(
-      `INSERT INTO users (id, name, username, password_hash, email, phone, address, role, specialty, is_active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'TECHNICIAN', $8, TRUE)
-       ON CONFLICT DO NOTHING`,
-      [id, syntheticName(200 + i), username, defaultUserHash, email, phone, address, specialty],
-    );
+    extraTechs.push({
+      id: deterministicUuid('22222222-2222-4222-8222-', 3000 + i),
+      name: syntheticName(200 + i),
+      username: `tech${i}`,
+      email: `tech${i}@crestwood.in`,
+      phone: `+91-98768${String(i).padStart(5, '0')}`,
+      address: `Maintenance Bay ${i}, Crestwood Residency, Bengaluru 560066`,
+      specialty: specialties[(i - 1) % specialties.length]!,
+    });
   }
+  await pgPool.query(
+    `INSERT INTO users (id, name, username, password_hash, email, phone, address, role, specialty, is_active)
+     SELECT id::uuid, nm, un, $1, em, ph, ad, 'TECHNICIAN', sp, TRUE
+     FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[])
+       AS t(id, nm, un, em, ph, ad, sp)
+     ON CONFLICT DO NOTHING`,
+    [
+      defaultUserHash,
+      extraTechs.map((t) => t.id),
+      extraTechs.map((t) => t.name),
+      extraTechs.map((t) => t.username),
+      extraTechs.map((t) => t.email),
+      extraTechs.map((t) => t.phone),
+      extraTechs.map((t) => t.address),
+      extraTechs.map((t) => t.specialty),
+    ],
+  );
 }

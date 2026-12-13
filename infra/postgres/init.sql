@@ -93,6 +93,8 @@ CREATE TABLE IF NOT EXISTS work_orders (
 
 CREATE INDEX IF NOT EXISTS idx_work_orders_unit_status ON work_orders (unit_id, status);
 CREATE INDEX IF NOT EXISTS idx_work_orders_tech_status ON work_orders (technician_id, status);
+CREATE INDEX IF NOT EXISTS idx_work_orders_resident_status ON work_orders (resident_id, status);
+CREATE INDEX IF NOT EXISTS idx_work_orders_open_priority ON work_orders (status, is_urgent_outage DESC, created_at ASC) WHERE status = 'OPEN';
 
 -- 6. Post-Repair Ticket Feedback
 CREATE TABLE IF NOT EXISTS ticket_feedback (
@@ -105,6 +107,9 @@ CREATE TABLE IF NOT EXISTS ticket_feedback (
   is_community_visible BOOLEAN NOT NULL DEFAULT TRUE,
   created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS idx_ticket_feedback_tech_visible
+  ON ticket_feedback (technician_id, is_community_visible, created_at DESC);
 
 -- 7. Rent Invoices
 CREATE TABLE IF NOT EXISTS rent_invoices (
@@ -128,6 +133,9 @@ CREATE TABLE IF NOT EXISTS rent_invoices (
   CONSTRAINT uq_invoice_unit_month UNIQUE (unit_id, billing_month)
 );
 
+CREATE INDEX IF NOT EXISTS idx_rent_invoices_unit_month
+  ON rent_invoices (unit_id, billing_month DESC);
+
 -- 8. Rent Payments (with Idempotency Key)
 CREATE TABLE IF NOT EXISTS rent_payments (
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -139,6 +147,9 @@ CREATE TABLE IF NOT EXISTS rent_payments (
   receipt_number  VARCHAR(64) NOT NULL UNIQUE,
   paid_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS idx_rent_payments_invoice
+  ON rent_payments (invoice_id);
 
 -- 9. Expense Entries (Monthly & Yearly Intake/Outake & Unnecessary Spend Tracker)
 CREATE TABLE IF NOT EXISTS expense_entries (
@@ -158,6 +169,7 @@ CREATE TABLE IF NOT EXISTS expense_entries (
 );
 
 CREATE INDEX IF NOT EXISTS idx_expense_resident_year ON expense_entries (resident_id, year, month);
+CREATE INDEX IF NOT EXISTS idx_expense_unit_year_month ON expense_entries (unit_id, year, month);
 
 -- 10. Transactional Outbox Events (CDC)
 CREATE TABLE IF NOT EXISTS outbox_events (
@@ -256,6 +268,9 @@ CREATE TABLE IF NOT EXISTS package_items (
   notes                 TEXT NULL,
   received_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS idx_package_items_group_received
+  ON package_items (group_id, received_at DESC);
 
 -- 14. Guest & Courier Visits (Gate Pass + Walk-In Tracking)
 CREATE TABLE IF NOT EXISTS guest_visits (

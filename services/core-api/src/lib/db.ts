@@ -7,9 +7,13 @@ export const pgPool = new Pool({
   connectionString: config.databaseUrl,
   max: 15,
   idleTimeoutMillis: 30_000,
+  connectionTimeoutMillis: 5_000,
 });
 
-export const mongoClient = new MongoClient(config.mongoUri);
+export const mongoClient = new MongoClient(config.mongoUri, {
+  maxPoolSize: 10,
+  serverSelectionTimeoutMS: 5_000,
+});
 let mongoDbInstance: Db | null = null;
 
 export async function getMongoDb(): Promise<Db> {
