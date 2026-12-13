@@ -11,6 +11,7 @@ import {
 import { runPhotoTriage } from '../ai/triage.js';
 import { getMongoDb, pgPool } from '../lib/db.js';
 import { securityBlockedTotal, urgentOutageTicketsTotal } from '../lib/metrics.js';
+import { notifyResident } from '../lib/notifications.js';
 import { autoAssignNextOpenTicketForTech, autoMatchTicket } from '../services/scheduler.js';
 
 export const ticketsRouter = Router();
@@ -23,9 +24,11 @@ ticketsRouter.get('/', async (req, res, next) => {
 
     let query = `
       SELECT w.*, u.name AS resident_name, t.name AS technician_name,
+             un.unit_number, un.tower, un.floor,
              tf.rating AS feedback_rating, tf.comment AS feedback_comment
       FROM work_orders w
       JOIN users u ON u.id = w.resident_id
+      JOIN units un ON un.id = w.unit_id
       LEFT JOIN users t ON t.id = w.technician_id
       LEFT JOIN ticket_feedback tf ON tf.work_order_id = w.id
     `;
@@ -180,7 +183,16 @@ ticketsRouter.post('/', async (req, res, next) => {
     }
 
     const matchResult = await autoMatchTicket(workOrderId);
-    const finalWo = await pgPool.query(`SELECT * FROM work_orders WHERE id = $1`, [workOrderId]);
+    const finalWo = await pgPool.query(
+      `SELECT w.*, u.name AS resident_name, t.name AS technician_name,
+              un.unit_number, un.tower, un.floor
+       FROM work_orders w
+       JOIN users u ON u.id = w.resident_id
+       JOIN units un ON un.id = w.unit_id
+       LEFT JOIN users t ON t.id = w.technician_id
+       WHERE w.id = $1`,
+      [workOrderId],
+    );
 
     res.status(201).json({
       ticket: finalWo.rows[0],
@@ -254,8 +266,16 @@ ticketsRouter.patch('/:id/status', async (req, res, next) => {
     );
 
     let nextAssignedTicketId: string | null = null;
-    if (parsed.data.status === 'COMPLETED' && (wo.technician_id || role === 'TECHNICIAN')) {
-      nextAssignedTicketId = await autoAssignNextOpenTicketForTech(wo.technician_id ?? userId);
+    if (parsed.data.status === 'COMPLETED') {
+      await notifyResident({
+        userId: wo.resident_id,
+        subject: 'Repair Ticket Completed',
+        message: `Your repair ticket has been marked COMPLETED${parsed.data.completionNote ? `: ${parsed.data.completionNote}` : '.'}`,
+        eventType: 'work_order.completed',
+      });
+      if (wo.technician_id || role === 'TECHNICIAN') {
+        nextAssignedTicketId = await autoAssignNextOpenTicketForTech(wo.technician_id ?? userId);
+      }
     }
 
     res.json({

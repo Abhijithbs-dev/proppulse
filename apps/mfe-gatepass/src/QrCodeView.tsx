@@ -10,10 +10,12 @@ export function QrCodeView({
   value,
   label,
   downloadName = 'proppulse-qr.png',
+  allowRawToggle = true,
 }: {
   value: string;
   label: string;
   downloadName?: string;
+  allowRawToggle?: boolean;
 }) {
   const [dataUrl, setDataUrl] = useState<string | null>(null);
   const [qrError, setQrError] = useState(false);
@@ -73,11 +75,13 @@ export function QrCodeView({
             <Text style={styles.actionText}>Download QR PNG</Text>
           </TouchableOpacity>
         ) : null}
-        <TouchableOpacity style={styles.actionBtn} onPress={() => setShowRaw((v) => !v)}>
-          <Text style={styles.actionText}>{showRaw ? 'Hide Token' : 'Show Raw Token'}</Text>
-        </TouchableOpacity>
+        {allowRawToggle ? (
+          <TouchableOpacity style={styles.actionBtn} onPress={() => setShowRaw((v) => !v)}>
+            <Text style={styles.actionText}>{showRaw ? 'Hide Token' : 'Show Raw Token'}</Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
-      {showRaw ? (
+      {allowRawToggle && showRaw ? (
         <Text selectable style={styles.tokenText}>
           {value}
         </Text>
@@ -89,17 +93,17 @@ export function QrCodeView({
 const styles = StyleSheet.create({
   qrBox: {
     backgroundColor: C.bgInput,
-    padding: 14,
+    padding: 16,
     borderRadius: R.card,
     borderWidth: 1,
     borderColor: C.success,
     alignItems: 'center',
-    gap: 10,
+    gap: 12,
   },
   qrLabel: { color: C.successText, fontSize: 12, fontWeight: '700', alignSelf: 'flex-start' },
   qrFrame: {
     backgroundColor: '#FAF5EC',
-    padding: 10,
+    padding: 12,
     borderRadius: R.control,
     borderWidth: 1,
     borderColor: C.borderDefault,

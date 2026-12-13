@@ -52,7 +52,7 @@ const DEFAULT_ADMIN_UNIT_ID = '11111111-1111-4111-8111-111111111101';
 async function callCoreApi(
   path: string,
   user: JwtUserContext,
-  method: 'GET' | 'POST' = 'GET',
+  method: 'GET' | 'POST' | 'PUT' = 'GET',
   body?: unknown,
 ): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
   const effectiveUnitId =
@@ -135,7 +135,73 @@ const copilotTools: FunctionDeclaration[] = [
       },
     },
   },
+  {
+    name: 'setAvailabilitySlot',
+    description: 'Set a resident or technician visit availability window for auto-matching repair tickets.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        slotDate: { type: Type.STRING, description: 'Date in YYYY-MM-DD format' },
+        startTime: { type: Type.STRING, description: 'Start time in HH:MM 24-hour format' },
+        endTime: { type: Type.STRING, description: 'End time in HH:MM 24-hour format' },
+      },
+      required: ['slotDate', 'startTime', 'endTime'],
+    },
+  },
+  {
+    name: 'getTechnicianRatings',
+    description: 'List community-rated technicians sorted by average star rating and completed jobs.',
+    parameters: { type: Type.OBJECT, properties: {} },
+  },
+  {
+    name: 'getGateLogs',
+    description: 'Fetch recent verified gate entry audit logs (Guard or Admin only).',
+    parameters: { type: Type.OBJECT, properties: {} },
+  },
 ];
+
+function parseDateAndTimeWindow(query: string): {
+  slotDate: string;
+  startTime: string;
+  endTime: string;
+} {
+  const now = new Date();
+  const q = query.toLowerCase();
+  const isoMatch = query.match(/\b(202\d-\d{2}-\d{2})\b/);
+  let slotDate = now.toISOString().slice(0, 10);
+  if (isoMatch) {
+    slotDate = isoMatch[1]!;
+  } else if (/\btomorrow\b/.test(q)) {
+    const tmr = new Date(now.getTime() + 86_400_000);
+    slotDate = tmr.toISOString().slice(0, 10);
+  }
+
+  const rangeMatch = query.match(/\b(\d{1,2}:\d{2})\s*(?:-|to|–)\s*(\d{1,2}:\d{2})\b/i);
+  const pad = (t: string) => {
+    const [h, m] = t.split(':');
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  };
+  return {
+    slotDate,
+    startTime: rangeMatch ? pad(rangeMatch[1]!) : '18:00',
+    endTime: rangeMatch ? pad(rangeMatch[2]!) : '20:00',
+  };
+}
+
+function extractVisitorSubject(query: string, isGuest: boolean): string {
+  const q = query.toLowerCase();
+  if (q.includes('amazon')) return 'Amazon Delivery';
+  if (q.includes('swiggy')) return 'Swiggy Delivery';
+  if (q.includes('flipkart')) return 'Flipkart Delivery';
+  if (q.includes('zomato')) return 'Zomato Delivery';
+  if (q.includes('bluedart')) return 'BlueDart Courier';
+  const forMatch = query.match(/\bfor\s+(?:my\s+(?:friend|guest|relative)\s+)?([A-Za-z][A-Za-z0-9 .'-]{1,30})/i);
+  if (forMatch?.[1]) {
+    const cleaned = forMatch[1].trim().replace(/[.!?]+$/, '');
+    if (cleaned.length >= 2) return cleaned;
+  }
+  return isGuest ? 'Guest Visitor' : 'Courier Delivery';
+}
 
 function parseYearMonth(query: string): { year: number; month: number } {
   const now = new Date();
@@ -226,17 +292,11 @@ export async function runResidentCopilot(user: JwtUserContext, query: string) {
     const q = query.toLowerCase();
     const { year, month } = parseYearMonth(query);
 
-    if (/(pass|qr|delivery|amazon|swiggy|flipkart|courier|guest|visitor)/.test(q)) {
+    if (/(pass|qr|delivery|amazon|swiggy|flipkart|zomato|bluedart|courier|guest|visitor)/.test(q)) {
       const ttlMatch = q.match(/(\d+)\s*(?:hour|hr)/);
       const ttlMinutes = ttlMatch ? Math.min(1440, Number(ttlMatch[1]) * 60) : 120;
       const isGuest = /(guest|friend|parent|relative)/.test(q);
-      const subject = q.includes('amazon')
-        ? 'Amazon Delivery'
-        : q.includes('swiggy')
-          ? 'Swiggy Delivery'
-          : isGuest
-            ? 'Guest Visitor'
-            : 'Courier Delivery';
+      const subject = extractVisitorSubject(query, isGuest);
       requestedTool = {
         name: 'createGatePass',
         args: {
@@ -245,6 +305,15 @@ export async function runResidentCopilot(user: JwtUserContext, query: string) {
           ttlMinutes,
         },
       };
+    } else if (/(gate log|entry log|recent entr|who entered)/.test(q)) {
+      requestedTool = { name: 'getGateLogs', args: {} };
+    } else if (/(availab|visit window|free between|set.*slot)/.test(q)) {
+      requestedTool = {
+        name: 'setAvailabilitySlot',
+        args: parseDateAndTimeWindow(query),
+      };
+    } else if (/(technician|plumber|electrician|rating|top rated|best tech)/.test(q)) {
+      requestedTool = { name: 'getTechnicianRatings', args: {} };
     } else if (/(package|parcel|bin|bay|shipment)/.test(q)) {
       requestedTool = { name: 'getMyPackageBay', args: {} };
     } else if (/(report|fix|leak|broken|pipe|wiring|mcb|spark|tap|ac|sink|outage)/.test(q)) {
@@ -368,6 +437,46 @@ export async function runResidentCopilot(user: JwtUserContext, query: string) {
       answer = res.ok
         ? `Fetched your ${year} monthly and yearly inflow/outflow expense summary.`
         : String(res.data.error ?? 'Failed to fetch expense summary.');
+    } else if (requestedTool.name === 'setAvailabilitySlot') {
+      const slotDate = String(requestedTool.args.slotDate ?? new Date().toISOString().slice(0, 10));
+      const startTime = String(requestedTool.args.startTime ?? '18:00');
+      const endTime = String(requestedTool.args.endTime ?? '20:00');
+      const res = await callCoreApi('/internal/availability/my-slots', user, 'PUT', {
+        slots: [{ slotDate, startTime, endTime }],
+      });
+      const typed = res.data as { updatedCount?: number; matchedTickets?: string[]; error?: string };
+      data = res.ok ? { slotDate, startTime, endTime, ...res.data } : res.data;
+      toolExecuted = 'setAvailabilitySlot';
+      answer = res.ok
+        ? `Saved your availability window for ${slotDate} (${startTime}–${endTime}).${
+            typed.matchedTickets && typed.matchedTickets.length > 0
+              ? ` Auto-matched ${typed.matchedTickets.length} open repair ticket(s).`
+              : ''
+          }`
+        : String(typed.error ?? 'Failed to update availability window.');
+    } else if (requestedTool.name === 'getTechnicianRatings') {
+      const res = await callCoreApi('/internal/technicians/community-ratings', user);
+      const list =
+        (res.data as { technicians?: Array<Record<string, unknown>> }).technicians ?? [];
+      data = res.ok ? { count: list.length, technicians: list.slice(0, 5) } : res.data;
+      toolExecuted = 'getTechnicianRatings';
+      answer = res.ok
+        ? `Loaded top ${Math.min(5, list.length)} community-rated technicians.`
+        : String(res.data.error ?? 'Failed to fetch technician ratings.');
+    } else if (requestedTool.name === 'getGateLogs') {
+      if (user.role !== 'GUARD' && user.role !== 'ADMIN') {
+        toolExecuted = 'getGateLogs';
+        data = null;
+        answer = 'Gate entry audit logs are restricted to Guard and Admin roles.';
+      } else {
+        const res = await callCoreApi('/internal/gate-passes/logs', user);
+        const logs = (res.data as { logs?: Array<Record<string, unknown>> }).logs ?? [];
+        data = res.ok ? { count: logs.length, logs: logs.slice(0, 8) } : res.data;
+        toolExecuted = 'getGateLogs';
+        answer = res.ok
+          ? `Retrieved ${logs.length} recent gate entry log(s).`
+          : String(res.data.error ?? 'Failed to fetch gate logs.');
+      }
     }
   }
 

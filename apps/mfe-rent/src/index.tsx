@@ -232,7 +232,55 @@ export function RentMfe({ bffBaseUrl, token, onNotify }: RentMfeProps) {
 
       {/* 2-Column Bento Workspace */}
       <View style={[styles.bentoGrid, isWide && styles.bentoRow]}>
-        {/* Left Column: Intake / Outake Tracker */}
+        {/* Primary Column: Invoices & Tax Receipts */}
+        {isWide || activeSection === 'INVOICES' ? (
+          <View style={[styles.bezelOuter, isWide && styles.flex1]}>
+          <View style={styles.bezelInner}>
+            <Text style={styles.eyebrow}>IDEMPOTENT BILLING</Text>
+            <Text style={styles.cardTitle}>Monthly Invoices & Tax Receipts</Text>
+            {invoices.map((inv) => (
+              <View key={inv.id} style={styles.invRow}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.invTitle}>
+                    {inv.billing_month} — ₹{inv.total_amount}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.badge,
+                      inv.status === 'PAID' ? styles.badgePaid : styles.badgeUnpaid,
+                    ]}
+                  >
+                    {inv.status}
+                  </Text>
+                </View>
+                <Text style={styles.meta}>
+                  Rent ₹{inv.rent_amount} • Maint ₹{inv.maintenance_amount} • Util ₹
+                  {inv.utility_amount} • Repair ₹{inv.repair_amount} • Tax ₹{inv.tax_amount}
+                </Text>
+                <View style={styles.row}>
+                  {inv.status === 'UNPAID' ? (
+                    <TouchableOpacity
+                      style={styles.primaryBtn}
+                      onPress={() => void payInvoice(inv.id)}
+                    >
+                      <Text style={styles.primaryBtnText}>Pay Now (Idempotent)</Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <TouchableOpacity
+                      style={styles.secondaryBtn}
+                      onPress={() => void downloadReceipt(inv.id, inv.billing_month)}
+                    >
+                      <Text style={styles.secondaryBtnText}>Download PDF Tax Receipt</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              </View>
+            ))}
+          </View>
+        </View>
+        ) : null}
+
+        {/* Secondary Column: Inflow / Outflow Tracker */}
         {isWide || activeSection === 'LEDGER' ? (
           <View style={[styles.bezelOuter, isWide && styles.flex1]}>
           <View style={styles.bezelInner}>
@@ -290,54 +338,6 @@ export function RentMfe({ bffBaseUrl, token, onNotify }: RentMfeProps) {
           </View>
         </View>
         ) : null}
-
-        {/* Right Column: Invoices & Tax Receipts */}
-        {isWide || activeSection === 'INVOICES' ? (
-          <View style={[styles.bezelOuter, isWide && styles.flex1]}>
-          <View style={styles.bezelInner}>
-            <Text style={styles.eyebrow}>IDEMPOTENT BILLING</Text>
-            <Text style={styles.cardTitle}>Monthly Invoices & Tax Receipts</Text>
-            {invoices.map((inv) => (
-              <View key={inv.id} style={styles.invRow}>
-                <View style={styles.rowBetween}>
-                  <Text style={styles.invTitle}>
-                    {inv.billing_month} — ₹{inv.total_amount}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.badge,
-                      inv.status === 'PAID' ? styles.badgePaid : styles.badgeUnpaid,
-                    ]}
-                  >
-                    {inv.status}
-                  </Text>
-                </View>
-                <Text style={styles.meta}>
-                  Rent ₹{inv.rent_amount} • Maint ₹{inv.maintenance_amount} • Util ₹
-                  {inv.utility_amount} • Repair ₹{inv.repair_amount} • Tax ₹{inv.tax_amount}
-                </Text>
-                <View style={styles.row}>
-                  {inv.status === 'UNPAID' ? (
-                    <TouchableOpacity
-                      style={styles.primaryBtn}
-                      onPress={() => void payInvoice(inv.id)}
-                    >
-                      <Text style={styles.primaryBtnText}>Pay Now (Idempotent)</Text>
-                    </TouchableOpacity>
-                  ) : (
-                    <TouchableOpacity
-                      style={styles.secondaryBtn}
-                      onPress={() => void downloadReceipt(inv.id, inv.billing_month)}
-                    >
-                      <Text style={styles.secondaryBtnText}>Download PDF Tax Receipt</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-              </View>
-            ))}
-          </View>
-        </View>
-        ) : null}
       </View>
     </ScrollView>
   );
@@ -345,7 +345,7 @@ export function RentMfe({ bffBaseUrl, token, onNotify }: RentMfeProps) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: 'transparent' },
-  content: { padding: 14, gap: 10, paddingBottom: 28, maxWidth: 880, width: '100%', alignSelf: 'center' },
+  content: { padding: 20, gap: 18, paddingBottom: 36, maxWidth: 960, width: '100%', alignSelf: 'center' },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   eyebrow: { color: C.accent, fontSize: 10, fontWeight: '700', letterSpacing: 1.4 },
   heading: {
@@ -376,7 +376,7 @@ const styles = StyleSheet.create({
   },
   bannerText: { color: C.textPrimary, fontSize: 13, fontWeight: '600' },
 
-  bentoGrid: { gap: 16 },
+  bentoGrid: { gap: 18 },
   bentoRow: { flexDirection: 'row', alignItems: 'flex-start' },
 
   bezelOuter: {
@@ -390,8 +390,8 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 3 },
   },
   bezelInner: {
-    padding: 16,
-    gap: 10,
+    padding: 20,
+    gap: 12,
   },
   cardTitle: {
     fontFamily: Platform.OS === 'web' ? PropPulseTheme.typography.serifFamily : undefined,
@@ -407,11 +407,11 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 120,
     backgroundColor: C.bgInput,
-    padding: 12,
+    padding: 14,
     borderRadius: R.card,
     borderWidth: 1,
     borderColor: C.borderSubtle,
-    gap: 4,
+    gap: 6,
   },
   statLabel: { color: C.textMuted, fontSize: 10, fontWeight: '700', letterSpacing: 1.0 },
   statGreen: {
@@ -482,11 +482,11 @@ const styles = StyleSheet.create({
 
   invRow: {
     backgroundColor: C.bgInput,
-    padding: 12,
+    padding: 14,
     borderRadius: R.card,
     borderWidth: 1,
     borderColor: C.borderSubtle,
-    gap: 8,
+    gap: 10,
   },
   invTitle: {
     color: C.textPrimary,

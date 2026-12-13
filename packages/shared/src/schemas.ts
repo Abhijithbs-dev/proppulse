@@ -49,14 +49,36 @@ export const CreateTicketFeedbackSchema = z.object({
   isCommunityVisible: z.boolean().default(true),
 });
 
-export const CreateGatePassSchema = z.object({
-  visitorName: z.string().min(2).max(100),
-  visitorType: z.enum(['GUEST', 'COURIER']),
-  ttlMinutes: z.number().int().min(10).max(1440).default(120),
-});
+export const CreateGatePassSchema = z
+  .object({
+    visitorName: z.string().min(2).max(100),
+    visitorType: z.enum(['GUEST', 'COURIER']),
+    ttlMinutes: z.number().int().min(10).max(1440).default(60),
+    guestPhone: z.string().trim().max(30).optional(),
+    vehicleDetails: z.string().trim().max(120).optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.visitorType === 'GUEST' && val.ttlMinutes > 60) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ttlMinutes'],
+        message: 'Guest gate passes have a maximum TTL of 60 minutes',
+      });
+    }
+  });
 
 export const VerifyQrTokenSchema = z.object({
   token: z.string().min(20).max(4096),
+  phone: z.string().trim().max(30).optional(),
+  vehicleDetails: z.string().trim().max(120).optional(),
+});
+
+export const WalkInGuestSchema = z.object({
+  unitNumber: z.string().trim().min(2).max(20),
+  visitorName: z.string().trim().min(2).max(120),
+  phone: z.string().trim().min(6).max(30),
+  vehicleDetails: z.string().trim().max(120).optional(),
+  visitorType: z.enum(['GUEST', 'COURIER']).default('GUEST'),
 });
 
 export const PackageIntakeSchema = z.object({
@@ -98,6 +120,7 @@ export const CreateUserSchema = z.object({
     .regex(/^[a-z0-9._-]+$/, 'Username may contain only lowercase letters, numbers, ., _, -'),
   email: z.string().trim().email().max(160),
   phone: z.string().trim().min(6).max(30),
+  address: z.string().trim().max(300).optional(),
   password: z.string().min(4).max(128),
   role: z.enum(['RESIDENT', 'GUARD', 'TECHNICIAN', 'ADMIN']),
   specialty: z.enum(['PLUMBING', 'ELECTRICAL', 'GENERAL']).nullable().optional(),
@@ -106,4 +129,34 @@ export const CreateUserSchema = z.object({
     .enum(['WORKING_PROFESSIONAL', 'NON_WORKING_DAYTIME', 'HYBRID_WFH'])
     .default('WORKING_PROFESSIONAL'),
   hasDaytimeHouseholdMember: z.boolean().default(false),
+});
+
+export const UpdateUserSchema = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
+  email: z.string().trim().email().max(160).optional(),
+  phone: z.string().trim().min(6).max(30).optional(),
+  address: z.string().trim().max(300).nullable().optional(),
+  role: UserRoleSchema.optional(),
+  specialty: SpecialtySchema.nullable().optional(),
+  unitId: z.string().uuid().nullable().optional(),
+  isActive: z.boolean().optional(),
+  householdWorkProfile: WorkLifeProfileSchema.optional(),
+  workHoursStart: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+  workHoursEnd: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+});
+
+export const WorldScheduleSchema = z.object({
+  userId: z.string().uuid().optional(),
+  slots: z.array(AvailabilitySlotInputSchema).max(20).optional(),
+  workHoursStart: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+  workHoursEnd: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+});
+
+export const NoticeCategorySchema = z.enum(['GENERAL', 'MAINTENANCE', 'SECURITY', 'URGENT']);
+
+export const CreateNoticeSchema = z.object({
+  title: z.string().trim().min(3).max(200),
+  body: z.string().trim().min(5).max(2000),
+  category: NoticeCategorySchema.default('GENERAL'),
+  isPinned: z.boolean().default(false),
 });

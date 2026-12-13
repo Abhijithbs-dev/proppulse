@@ -10,8 +10,10 @@ import {
 import { availabilityRouter } from './routes/availability.js';
 import { gatePassesRouter } from './routes/gatepasses.js';
 import { invoicesRouter } from './routes/invoices.js';
+import { noticesRouter } from './routes/notices.js';
 import { packagesRouter } from './routes/packages.js';
 import { getCommunityRatingsHandler, ticketsRouter } from './routes/tickets.js';
+import { notificationsRouter } from './lib/notifications.js';
 
 const app = express();
 app.use(express.json({ limit: '8mb' }));
@@ -75,6 +77,8 @@ app.use('/internal/tickets', ticketsRouter);
 app.get('/internal/technicians/community-ratings', getCommunityRatingsHandler);
 app.use('/internal/gate-passes', gatePassesRouter);
 app.use('/internal/packages', packagesRouter);
+app.use('/internal/notices', noticesRouter);
+app.use('/internal/notifications', notificationsRouter);
 app.use('/internal', invoicesRouter);
 
 app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

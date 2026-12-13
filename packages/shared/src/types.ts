@@ -7,6 +7,10 @@ export type TicketStatus = 'OPEN' | 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED';
 export type PackageGroupStatus = 'OPEN_COLLECTION' | 'COLLECTED';
 export type ExpenseEntryType = 'INTAKE' | 'OUTAKE';
 export type ExpenseCategory = 'RENT' | 'MAINTENANCE' | 'UTILITY' | 'REPAIR' | 'REFUND' | 'DEPOSIT' | 'OTHER';
+export type VisitorType = 'GUEST' | 'COURIER';
+export type GuestVisitStatus = 'INSIDE' | 'EXITED';
+export type NoticeCategory = 'GENERAL' | 'MAINTENANCE' | 'SECURITY' | 'URGENT';
+export type NotificationChannel = 'EMAIL' | 'SMS';
 
 export interface JwtUserContext {
   sub: string;
@@ -63,4 +67,43 @@ export interface QrTokenPayload {
   residentId: string;
   subjectName: string;
   exp: number;
+}
+
+export interface GuestVisit {
+  id: string;
+  jti: string | null;
+  unitId: string;
+  residentId: string;
+  guardId: string | null;
+  visitorName: string;
+  visitorType: VisitorType;
+  phone: string | null;
+  vehicleDetails: string | null;
+  entryTime: string;
+  exitTime: string | null;
+  expiresAt: string | null;
+  status: GuestVisitStatus;
+  createdAt: string;
+}
+
+export interface CommunityNotice {
+  id: string;
+  authorId: string;
+  title: string;
+  body: string;
+  category: NoticeCategory;
+  isPinned: boolean;
+  createdAt: string;
+}
+
+export interface NotificationRecord {
+  id: string;
+  userId: string;
+  channel: NotificationChannel;
+  recipient: string;
+  subject: string;
+  message: string;
+  eventType: string;
+  status: string;
+  createdAt: string;
 }

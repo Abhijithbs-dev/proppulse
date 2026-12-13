@@ -24,16 +24,39 @@ import { CollapsibleCard, TouchDropdown } from './TouchControls';
 const SAMPLE_LEAK_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
+type ExtendedWorkOrderDto = WorkOrderDto & {
+  unit_number?: string | null;
+  tower?: string | null;
+  floor?: number | null;
+};
+
+interface LastAutoAssignDto {
+  ticketTitle: string;
+  category: string;
+  severity: string;
+  technicianName: string | null;
+  scheduledDate: string | null;
+  scheduledTimeSlot: string | null;
+  matched: boolean;
+}
+
 const C = PropPulseTheme.colors;
 const R = PropPulseTheme.radii;
 
-export function MaintenanceMfe({ bffBaseUrl, token, user, onNotify }: MfeProps) {
-  const [tickets, setTickets] = useState<WorkOrderDto[]>([]);
+export function MaintenanceMfe({
+  bffBaseUrl,
+  token,
+  user,
+  mode = 'ALL',
+  onNotify,
+}: MfeProps & { mode?: 'ALL' | 'JOBS' | 'AVAILABILITY' }) {
+  const [tickets, setTickets] = useState<ExtendedWorkOrderDto[]>([]);
   const [technicians, setTechnicians] = useState<TechnicianRatingDto[]>([]);
   const [reviews, setReviews] = useState<CommunityReviewDto[]>([]);
   const [recommendations, setRecommendations] = useState<SlotRecommendationDto[]>([]);
   const [workProfile, setWorkProfile] = useState<WorkLifeProfile>('WORKING_PROFESSIONAL');
   const [hasDaytimeMember, setHasDaytimeMember] = useState(false);
+  const [lastSubmitted, setLastSubmitted] = useState<LastAutoAssignDto | null>(null);
 
   const [title, setTitle] = useState('Kitchen pipe leaking near sink');
   const [description, setDescription] = useState(
@@ -62,7 +85,7 @@ export function MaintenanceMfe({ bffBaseUrl, token, user, onNotify }: MfeProps) 
   const loadAll = useCallback(async () => {
     try {
       const [tRes, rRes] = await Promise.all([
-        bffFetch<{ tickets: WorkOrderDto[] }>(bffBaseUrl, token, '/bff/tickets'),
+        bffFetch<{ tickets: ExtendedWorkOrderDto[] }>(bffBaseUrl, token, '/bff/tickets'),
         bffFetch<{ technicians: TechnicianRatingDto[]; recentReviews: CommunityReviewDto[] }>(
           bffBaseUrl,
           token,
@@ -192,9 +215,14 @@ export function MaintenanceMfe({ bffBaseUrl, token, user, onNotify }: MfeProps) 
     setLoading(true);
     try {
       const res = await bffFetch<{
-        ticket: WorkOrderDto;
+        ticket: ExtendedWorkOrderDto;
         triage: { category: string; severity: string; isUrgentOutage: boolean };
-        autoMatched: { matched: boolean; scheduledDate?: string; scheduledTimeSlot?: string };
+        autoMatched: {
+          matched: boolean;
+          technicianName?: string | null;
+          scheduledDate?: string;
+          scheduledTimeSlot?: string;
+        };
       }>(bffBaseUrl, token, '/bff/tickets', {
         method: 'POST',
         body: JSON.stringify({
@@ -206,9 +234,24 @@ export function MaintenanceMfe({ bffBaseUrl, token, user, onNotify }: MfeProps) 
             : {}),
         }),
       });
+      const techName = res.autoMatched.technicianName ?? res.ticket.technician_name ?? null;
+      const schedDate = res.autoMatched.scheduledDate ?? res.ticket.scheduled_date ?? null;
+      const schedSlot = res.autoMatched.scheduledTimeSlot ?? res.ticket.scheduled_time_slot ?? null;
+      const isAssigned = Boolean(res.autoMatched.matched || techName);
+
+      setLastSubmitted({
+        ticketTitle: res.ticket.title ?? title,
+        category: res.triage.category,
+        severity: res.triage.severity,
+        technicianName: techName,
+        scheduledDate: schedDate,
+        scheduledTimeSlot: schedSlot,
+        matched: isAssigned,
+      });
+
       const msg = `Ticket created (${res.triage.category} / ${res.triage.severity})${
-        res.autoMatched.matched
-          ? ` → Auto-matched for ${res.autoMatched.scheduledDate} ${res.autoMatched.scheduledTimeSlot}`
+        isAssigned
+          ? ` → Assigned to ${techName ?? 'Technician'} (${schedDate?.slice(0, 10) ?? ''} ${schedSlot ?? ''})`
           : ' → Waiting for mutual slot'
       }`;
       setStatusMsg(msg);
@@ -271,12 +314,20 @@ export function MaintenanceMfe({ bffBaseUrl, token, user, onNotify }: MfeProps) 
 
   const urgentCount = tickets.filter((t) => t.is_urgent_outage && t.status !== 'COMPLETED').length;
   const openOrScheduledCount = tickets.filter((t) => t.status !== 'COMPLETED').length;
+  const showAvailabilitySection = mode === 'ALL' || mode === 'AVAILABILITY';
+  const showJobsSection = mode === 'ALL' || mode === 'JOBS';
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       {/* Compact Header & Unified Metric Strip */}
       <View style={styles.sectionHeader}>
-        <Text style={styles.heading}>Repairs & Scheduler</Text>
+        <Text style={styles.heading}>
+          {mode === 'JOBS'
+            ? 'My Assigned Repair Jobs'
+            : mode === 'AVAILABILITY'
+              ? 'Shift Availability Window'
+              : 'Repairs & Scheduler'}
+        </Text>
         <TouchableOpacity style={styles.refreshBtn} onPress={() => void loadAll()}>
           <Text style={styles.refreshText}>Refresh</Text>
         </TouchableOpacity>
@@ -307,117 +358,37 @@ export function MaintenanceMfe({ bffBaseUrl, token, user, onNotify }: MfeProps) 
         </View>
       ) : null}
 
+      {lastSubmitted ? (
+        <View style={styles.autoAssignCard}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.eyebrow}>INSTANT DISPATCH RECEIPT</Text>
+            <Text style={styles.autoAssignBadge}>
+              {lastSubmitted.matched ? 'AUTO-ASSIGNED' : 'QUEUED'}
+            </Text>
+          </View>
+          <Text style={styles.ticketTitle}>{lastSubmitted.ticketTitle}</Text>
+          <Text style={styles.meta}>
+            Triage: {lastSubmitted.category} • {lastSubmitted.severity}
+          </Text>
+          {lastSubmitted.technicianName ? (
+            <View style={styles.slotPill}>
+              <Text style={styles.slotPillText}>
+                Technician: {lastSubmitted.technicianName}
+                {lastSubmitted.scheduledDate
+                  ? ` • Slot: ${lastSubmitted.scheduledDate.slice(0, 10)} ${lastSubmitted.scheduledTimeSlot ?? ''}`
+                  : ''}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
       {/* Centered Single-Stream Flow (zero asymmetric dead space) */}
       <View style={styles.bentoGrid}>
         <View style={styles.column}>
-          {user.role === 'RESIDENT' ? (
-            <CollapsibleCard
-              eyebrow="STEP 01 • WORK-LIFE PATTERN"
-              title="Household Availability Analyzer"
-              summary={`${workProfile.replace(/_/g, ' ')} • ${recommendations.length} smart slots`}
-              defaultOpen={false}
-            >
-              <View style={styles.row}>
-                {(
-                  ['WORKING_PROFESSIONAL', 'NON_WORKING_DAYTIME', 'HYBRID_WFH'] as WorkLifeProfile[]
-                ).map((p) => (
-                  <TouchableOpacity
-                    key={p}
-                    disabled={loading}
-                    style={[styles.chip, workProfile === p && styles.chipActive]}
-                    onPress={() => void saveWorkLife(p, p !== 'WORKING_PROFESSIONAL')}
-                  >
-                    <Text style={[styles.chipText, workProfile === p && styles.chipTextActive]}>
-                      {p.replace(/_/g, ' ')}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              <TouchableOpacity
-                style={styles.toggleBtn}
-                onPress={() => void saveWorkLife(workProfile, !hasDaytimeMember)}
-              >
-                <Text style={styles.toggleText}>
-                  Daytime Member Home:{' '}
-                  {hasDaytimeMember ? 'YES (Daytime OK)' : 'NO (Evenings/Weekends)'}
-                </Text>
-              </TouchableOpacity>
-
-              <Text style={styles.subTitle}>Top Smart Slot Recommendations</Text>
-              {recommendations.slice(0, 3).map((rec, idx) => (
-                <TouchableOpacity
-                  key={`${rec.slotDate}-${rec.startTime}-${idx}`}
-                  style={styles.recItem}
-                  onPress={() => {
-                    setSlotDate(rec.slotDate);
-                    setStartTime(rec.startTime);
-                    setEndTime(rec.endTime);
-                  }}
-                >
-                  <Text style={styles.recTitle}>
-                    [{rec.score}/100] {rec.slotDate} • {rec.startTime}–{rec.endTime}
-                  </Text>
-                  <Text style={styles.recReason}>{rec.reason}</Text>
-                </TouchableOpacity>
-              ))}
-            </CollapsibleCard>
-          ) : null}
-
-          <CollapsibleCard
-            eyebrow="STEP 02 • MUTUAL SLOT"
-            title={
-              user.role === 'TECHNICIAN'
-                ? 'My Technician Availability Window'
-                : 'My Visit Availability Window'
-            }
-            summary={`${slotDate} • ${startTime}–${endTime}`}
-            defaultOpen={user.role === 'TECHNICIAN'}
-          >
-            <View style={styles.row}>
-              <View style={styles.fieldGroupFlex}>
-                <Text style={styles.inputLabel}>Date</Text>
-                <TextInput
-                  style={styles.input}
-                  value={slotDate}
-                  onChangeText={setSlotDate}
-                  placeholder="YYYY-MM-DD"
-                  placeholderTextColor={C.textMuted}
-                />
-              </View>
-              <View style={styles.fieldGroupSmall}>
-                <Text style={styles.inputLabel}>Start</Text>
-                <TextInput
-                  style={styles.input}
-                  value={startTime}
-                  onChangeText={setStartTime}
-                  placeholder="18:00"
-                  placeholderTextColor={C.textMuted}
-                />
-              </View>
-              <View style={styles.fieldGroupSmall}>
-                <Text style={styles.inputLabel}>End</Text>
-                <TextInput
-                  style={styles.input}
-                  value={endTime}
-                  onChangeText={setEndTime}
-                  placeholder="20:00"
-                  placeholderTextColor={C.textMuted}
-                />
-              </View>
-            </View>
-            <Pressable
-              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressedScale]}
-              disabled={loading}
-              onPress={() => void saveAvailabilitySlot()}
-            >
-              <Text style={styles.primaryBtnText}>Save Availability & Auto-Match</Text>
-            </Pressable>
-          </CollapsibleCard>
-
           {user.role === 'RESIDENT' || user.role === 'ADMIN' ? (
             <CollapsibleCard
-              eyebrow="STEP 03 • AI PHOTO TRIAGE"
+              eyebrow="PRIMARY • AI PHOTO TRIAGE"
               title="Report Repair Issue"
               summary="Submit a ticket with AI triage & preferred technician"
               defaultOpen={user.role === 'RESIDENT'}
@@ -535,9 +506,117 @@ export function MaintenanceMfe({ bffBaseUrl, token, user, onNotify }: MfeProps) 
               </Pressable>
             </CollapsibleCard>
           ) : null}
+
+          {showAvailabilitySection ? (
+            <CollapsibleCard
+              eyebrow="MUTUAL SLOT"
+              title={
+                user.role === 'TECHNICIAN'
+                  ? 'My Technician Availability Window'
+                  : 'My Visit Availability Window'
+              }
+              summary={`${slotDate} • ${startTime}–${endTime}`}
+              defaultOpen={user.role === 'TECHNICIAN' || mode === 'AVAILABILITY'}
+            >
+            <View style={styles.row}>
+              <View style={styles.fieldGroupFlex}>
+                <Text style={styles.inputLabel}>Date</Text>
+                <TextInput
+                  style={styles.input}
+                  value={slotDate}
+                  onChangeText={setSlotDate}
+                  placeholder="YYYY-MM-DD"
+                  placeholderTextColor={C.textMuted}
+                />
+              </View>
+              <View style={styles.fieldGroupSmall}>
+                <Text style={styles.inputLabel}>Start</Text>
+                <TextInput
+                  style={styles.input}
+                  value={startTime}
+                  onChangeText={setStartTime}
+                  placeholder="18:00"
+                  placeholderTextColor={C.textMuted}
+                />
+              </View>
+              <View style={styles.fieldGroupSmall}>
+                <Text style={styles.inputLabel}>End</Text>
+                <TextInput
+                  style={styles.input}
+                  value={endTime}
+                  onChangeText={setEndTime}
+                  placeholder="20:00"
+                  placeholderTextColor={C.textMuted}
+                />
+              </View>
+            </View>
+            <Pressable
+              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressedScale]}
+              disabled={loading}
+              onPress={() => void saveAvailabilitySlot()}
+            >
+              <Text style={styles.primaryBtnText}>Save Availability & Auto-Match</Text>
+            </Pressable>
+          </CollapsibleCard>
+          ) : null}
+
+          {user.role === 'RESIDENT' ? (
+            <CollapsibleCard
+              eyebrow="WORK-LIFE PATTERN"
+              title="Household Availability Analyzer"
+              summary={`${workProfile.replace(/_/g, ' ')} • ${recommendations.length} smart slots`}
+              defaultOpen={false}
+            >
+              <View style={styles.row}>
+                {(
+                  ['WORKING_PROFESSIONAL', 'NON_WORKING_DAYTIME', 'HYBRID_WFH'] as WorkLifeProfile[]
+                ).map((p) => (
+                  <TouchableOpacity
+                    key={p}
+                    disabled={loading}
+                    style={[styles.chip, workProfile === p && styles.chipActive]}
+                    onPress={() => void saveWorkLife(p, p !== 'WORKING_PROFESSIONAL')}
+                  >
+                    <Text style={[styles.chipText, workProfile === p && styles.chipTextActive]}>
+                      {p.replace(/_/g, ' ')}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <TouchableOpacity
+                style={styles.toggleBtn}
+                onPress={() => void saveWorkLife(workProfile, !hasDaytimeMember)}
+              >
+                <Text style={styles.toggleText}>
+                  Daytime Member Home:{' '}
+                  {hasDaytimeMember ? 'YES (Daytime OK)' : 'NO (Evenings/Weekends)'}
+                </Text>
+              </TouchableOpacity>
+
+              <Text style={styles.subTitle}>Top Smart Slot Recommendations</Text>
+              {recommendations.slice(0, 3).map((rec, idx) => (
+                <TouchableOpacity
+                  key={`${rec.slotDate}-${rec.startTime}-${idx}`}
+                  style={styles.recItem}
+                  onPress={() => {
+                    setSlotDate(rec.slotDate);
+                    setStartTime(rec.startTime);
+                    setEndTime(rec.endTime);
+                  }}
+                >
+                  <Text style={styles.recTitle}>
+                    [{rec.score}/100] {rec.slotDate} • {rec.startTime}–{rec.endTime}
+                  </Text>
+                  <Text style={styles.recReason}>{rec.reason}</Text>
+                </TouchableOpacity>
+              ))}
+            </CollapsibleCard>
+          ) : null}
         </View>
 
-        <View style={styles.column}>
+        {showJobsSection ? (
+          <View style={styles.column}>
           <View style={styles.card}>
             <View style={styles.rowBetween}>
               <Text style={styles.cardTitle}>Repair Tickets ({tickets.length})</Text>
@@ -569,11 +648,24 @@ export function MaintenanceMfe({ bffBaseUrl, token, user, onNotify }: MfeProps) 
                       {t.is_urgent_outage ? 'URGENT' : t.severity}
                     </Text>
                   </View>
+
+                  {(user.role === 'TECHNICIAN' || user.role === 'ADMIN') &&
+                  (t.resident_name || t.unit_number) ? (
+                    <View style={styles.residentUnitBanner}>
+                      <Text style={styles.residentUnitText}>
+                        Resident: {t.resident_name ?? 'Resident'} • Unit{' '}
+                        {t.unit_number ?? '—'}
+                        {t.tower ? ` (${t.tower}` : ''}
+                        {t.floor != null ? `, Floor ${t.floor})` : t.tower ? ')' : ''}
+                      </Text>
+                    </View>
+                  ) : null}
+
                   <Text style={styles.meta}>
                     {t.category} • {t.status}
-                    {t.technician_name ? ` • ${t.technician_name}` : ''}
+                    {t.technician_name ? ` • Tech: ${t.technician_name}` : ''}
                     {t.scheduled_date
-                      ? ` • ${t.scheduled_date.slice(0, 10)} ${t.scheduled_time_slot}`
+                      ? ` • ${t.scheduled_date.slice(0, 10)} ${t.scheduled_time_slot ?? ''}`
                       : ''}
                   </Text>
                   {isExpanded && t.ai_summary ? (
@@ -671,6 +763,7 @@ export function MaintenanceMfe({ bffBaseUrl, token, user, onNotify }: MfeProps) 
             ))}
           </CollapsibleCard>
         </View>
+        ) : null}
       </View>
     </ScrollView>
   );
@@ -678,7 +771,7 @@ export function MaintenanceMfe({ bffBaseUrl, token, user, onNotify }: MfeProps) 
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: 'transparent' },
-  content: { padding: 14, gap: 10, paddingBottom: 28, maxWidth: 820, width: '100%', alignSelf: 'center' },
+  content: { padding: 20, gap: 18, paddingBottom: 36, maxWidth: 960, width: '100%', alignSelf: 'center' },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   heading: {
     fontFamily: Platform.OS === 'web' ? PropPulseTheme.typography.serifFamily : undefined,
@@ -705,8 +798,8 @@ const styles = StyleSheet.create({
     borderRadius: R.card,
     borderWidth: 1,
     borderColor: C.borderSubtle,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
+    paddingVertical: 14,
+    paddingHorizontal: 12,
   },
   kpiCell: { flex: 1, flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 6 },
   kpiDivider: { width: 1, height: 18, backgroundColor: C.borderSubtle },
@@ -729,9 +822,9 @@ const styles = StyleSheet.create({
   },
   bannerText: { color: C.textPrimary, fontSize: 12, fontWeight: '600' },
 
-  bentoGrid: { gap: 10 },
-  bentoRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 14 },
-  column: { gap: 10 },
+  bentoGrid: { gap: 16 },
+  bentoRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 18 },
+  column: { gap: 16 },
   colLeft: { flex: 1 },
   colRight: { flex: 1 },
 
@@ -740,8 +833,8 @@ const styles = StyleSheet.create({
     borderRadius: R.card,
     borderWidth: 1,
     borderColor: C.borderSubtle,
-    padding: 16,
-    gap: 8,
+    padding: 18,
+    gap: 10,
     shadowColor: '#220C13',
     shadowOpacity: 0.05,
     shadowRadius: 10,
@@ -853,10 +946,10 @@ const styles = StyleSheet.create({
   secondaryBtnText: { color: C.textSecondary, fontSize: 12, fontWeight: '600' },
 
   ticketRow: {
-    paddingVertical: 10,
+    paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: C.borderSubtle,
-    gap: 4,
+    gap: 6,
   },
   ticketRowLast: { borderBottomWidth: 0, paddingBottom: 2 },
   ticketTitle: { color: C.textPrimary, fontSize: 13, fontWeight: '700' },
@@ -900,4 +993,44 @@ const styles = StyleSheet.create({
     backgroundColor: C.dangerSubtle,
   },
   removePhotoText: { color: C.dangerText, fontSize: 11, fontWeight: '700' },
+  eyebrow: { color: C.accent, fontSize: 10, fontWeight: '700', letterSpacing: 1.4 },
+  autoAssignCard: {
+    backgroundColor: C.bgSurface,
+    borderRadius: R.card,
+    borderWidth: 1,
+    borderColor: C.success,
+    padding: 16,
+    gap: 6,
+  },
+  autoAssignBadge: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: C.successText,
+    backgroundColor: C.successSubtle,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: R.pill,
+    overflow: 'hidden',
+  },
+  slotPill: {
+    backgroundColor: C.successSubtle,
+    borderRadius: R.control,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    alignSelf: 'flex-start',
+  },
+  slotPillText: { color: C.successText, fontSize: 12, fontWeight: '700' },
+  residentUnitBanner: {
+    backgroundColor: C.accentSubtle,
+    borderWidth: 1,
+    borderColor: C.accentBorder,
+    borderRadius: R.control,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  residentUnitText: {
+    color: C.textPrimary,
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
 });

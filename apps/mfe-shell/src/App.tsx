@@ -21,6 +21,9 @@ import { GatePassMfe } from '@proppulse/mfe-gatepass';
 import { MaintenanceMfe } from '@proppulse/mfe-maintenance';
 import { RentMfe } from '@proppulse/mfe-rent';
 import { AdminUsersPanel } from './AdminUsersPanel';
+import { CommunityForumPanel } from './CommunityForumPanel';
+import { CopilotPanel } from './CopilotPanel';
+import { NotificationsPanel } from './NotificationsPanel';
 import { Pale3DBackdrop } from './Pale3DBackdrop';
 import { RadixIcon, type RadixIconName } from './RadixIcon';
 
@@ -29,23 +32,61 @@ const BFF_BASE_URL =
 const BFF_WS_URL =
   Platform.OS === 'android' ? 'ws://10.0.2.2:4000/bff/ws' : 'ws://localhost:4000/bff/ws';
 
-type ActiveTab = 'MAINTENANCE' | 'GATEPASS' | 'RENT' | 'COPILOT' | 'PEOPLE' | 'OPS';
+type ActiveTab =
+  | 'MAINTENANCE'
+  | 'GATEPASS'
+  | 'RENT'
+  | 'COPILOT'
+  | 'FORUM'
+  | 'ALERTS'
+  | 'GATE_CHECKPOINT'
+  | 'PACKAGE_BAY'
+  | 'TECH_JOBS'
+  | 'TECH_AVAILABILITY'
+  | 'PEOPLE'
+  | 'SCHEDULE'
+  | 'ADMIN_OVERVIEW'
+  | 'OPS';
 
-const BASE_NAV_ITEMS: Array<{
+interface NavItem {
   id: ActiveTab;
   label: string;
   shortLabel: string;
   eyebrow: string;
   icon: RadixIconName;
-  adminOnly?: boolean;
-}> = [
-  { id: 'MAINTENANCE', label: 'Repairs & Scheduler', shortLabel: 'Repairs', eyebrow: 'WORKFLOW 01', icon: 'gear' },
-  { id: 'GATEPASS', label: 'Gate & Packages', shortLabel: 'Gate', eyebrow: 'WORKFLOW 02', icon: 'lock' },
-  { id: 'RENT', label: 'Rent & AI Audit', shortLabel: 'Rent', eyebrow: 'WORKFLOW 03', icon: 'reader' },
-  { id: 'COPILOT', label: 'AI Copilot', shortLabel: 'Copilot', eyebrow: 'AGENTIC AI', icon: 'lightning' },
-  { id: 'PEOPLE', label: 'People & Roles', shortLabel: 'People', eyebrow: 'ADMIN DIRECTORY', icon: 'people', adminOnly: true },
-  { id: 'OPS', label: 'Observability & Ops', shortLabel: 'Ops', eyebrow: 'SYSTEMS', icon: 'activity' },
-];
+}
+
+const PORTAL_NAVS: Record<JwtUserContext['role'], NavItem[]> = {
+  RESIDENT: [
+    { id: 'MAINTENANCE', label: 'Repairs', shortLabel: 'Repairs', eyebrow: 'RESIDENT PORTAL', icon: 'gear' },
+    { id: 'GATEPASS', label: 'Gate Pass & Packages', shortLabel: 'Gate', eyebrow: '1-HR GUEST / COURIER', icon: 'lock' },
+    { id: 'RENT', label: 'Rent & AI Audit', shortLabel: 'Rent', eyebrow: 'LEDGER', icon: 'reader' },
+    { id: 'COPILOT', label: 'AI Copilot', shortLabel: 'Copilot', eyebrow: 'AGENTIC AI', icon: 'lightning' },
+    { id: 'FORUM', label: 'Community Forum', shortLabel: 'Forum', eyebrow: 'NOTICES', icon: 'reader' },
+    { id: 'ALERTS', label: 'Alerts', shortLabel: 'Alerts', eyebrow: 'EMAIL & SMS', icon: 'activity' },
+  ],
+  GUARD: [
+    { id: 'GATE_CHECKPOINT', label: 'Gate Checkpoint', shortLabel: 'Gate', eyebrow: 'SECURITY PORTAL', icon: 'lock' },
+    { id: 'PACKAGE_BAY', label: 'Package Bay', shortLabel: 'Packages', eyebrow: 'PARCEL DESK', icon: 'reader' },
+    { id: 'FORUM', label: 'Community Forum', shortLabel: 'Forum', eyebrow: 'NOTICES', icon: 'activity' },
+  ],
+  TECHNICIAN: [
+    { id: 'TECH_JOBS', label: 'My Assigned Jobs', shortLabel: 'Jobs', eyebrow: 'TECHNICIAN PORTAL', icon: 'gear' },
+    { id: 'TECH_AVAILABILITY', label: 'Shift Availability', shortLabel: 'Shifts', eyebrow: 'SCHEDULE', icon: 'activity' },
+    { id: 'FORUM', label: 'Community Forum', shortLabel: 'Forum', eyebrow: 'NOTICES', icon: 'reader' },
+  ],
+  ADMIN: [
+    { id: 'PEOPLE', label: 'People & Access', shortLabel: 'People', eyebrow: 'ADMIN PORTAL', icon: 'people' },
+    { id: 'SCHEDULE', label: 'World Schedule', shortLabel: 'Schedule', eyebrow: 'SHIFT PLANNER', icon: 'gear' },
+    { id: 'FORUM', label: 'Community Forum', shortLabel: 'Forum', eyebrow: 'POST NOTICES', icon: 'reader' },
+    { id: 'ADMIN_OVERVIEW', label: 'Repairs & Gate Overview', shortLabel: 'Overview', eyebrow: 'OPERATIONS', icon: 'lock' },
+    { id: 'OPS', label: 'Ops', shortLabel: 'Ops', eyebrow: 'SYSTEMS', icon: 'activity' },
+  ],
+};
+
+function defaultTabForRole(role: JwtUserContext['role']): ActiveTab {
+  return PORTAL_NAVS[role][0]!.id;
+}
 
 const C = PropPulseTheme.colors;
 const R = PropPulseTheme.radii;
@@ -65,16 +106,9 @@ export function App() {
   const [loginLoading, setLoginLoading] = useState(false);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('MAINTENANCE');
+  const [adminOverviewTab, setAdminOverviewTab] = useState<'REPAIRS' | 'GATE'>('REPAIRS');
   const [wsBanner, setWsBanner] = useState<string | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
-
-  const [copilotQuery, setCopilotQuery] = useState('Create a 2-hour delivery pass for Amazon');
-  const [copilotResponse, setCopilotResponse] = useState<{
-    answer: string;
-    toolExecuted: string | null;
-    data?: Record<string, unknown> | null;
-  } | null>(null);
-  const [copilotLoading, setCopilotLoading] = useState(false);
 
   async function handleSignIn(overrideUser?: string, overridePass?: string) {
     setLoginLoading(true);
@@ -99,7 +133,7 @@ export function App() {
       }
       setToken(data.token);
       setUser(data.user);
-      setActiveTab(data.user.role === 'GUARD' ? 'GATEPASS' : 'MAINTENANCE');
+      setActiveTab(defaultTabForRole(data.user.role));
       setWsBanner(`Signed in as ${data.user.name} (${data.user.role})`);
     } catch {
       setLoginError('Cannot reach PropPulse BFF (:4000). Ensure backend services are running.');
@@ -115,8 +149,6 @@ export function App() {
     setLoginPassword('');
     setLoginError(null);
     setWsBanner(null);
-    setCopilotQuery('Create a 2-hour delivery pass for Amazon');
-    setCopilotResponse(null);
     setActiveTab('MAINTENANCE');
   }
 
@@ -143,41 +175,6 @@ export function App() {
       ws.close();
     };
   }, [token]);
-
-  async function askCopilot(promptText?: string) {
-    if (!token) return;
-    const q = promptText ?? copilotQuery;
-    setCopilotLoading(true);
-    try {
-      const resp = await fetch(`${BFF_BASE_URL}/bff/copilot/query`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ query: q }),
-      });
-      const data = (await resp.json()) as {
-        answer?: string;
-        toolExecuted?: string | null;
-        data?: Record<string, unknown> | null;
-        error?: string;
-      };
-      setCopilotResponse(
-        data.error
-          ? { answer: `Error: ${data.error}`, toolExecuted: null, data: null }
-          : {
-              answer: data.answer ?? '',
-              toolExecuted: data.toolExecuted ?? null,
-              data: data.data ?? null,
-            },
-      );
-    } catch {
-      setCopilotResponse({ answer: 'Copilot request failed.', toolExecuted: null, data: null });
-    } finally {
-      setCopilotLoading(false);
-    }
-  }
 
   async function simulateAdminError() {
     if (!token) return;
@@ -310,7 +307,7 @@ export function App() {
   // ============================================================================
   // 2. AUTHENTICATED APPLICATION SHELL
   // ============================================================================
-  const navItems = BASE_NAV_ITEMS.filter((item) => !item.adminOnly || user.role === 'ADMIN');
+  const navItems = PORTAL_NAVS[user.role];
   const activeNav = navItems.find((n) => n.id === activeTab) ?? navItems[0]!;
 
   return (
@@ -329,7 +326,7 @@ export function App() {
             </View>
 
             <View style={styles.railSection}>
-              <Text style={styles.railLabel}>FOLIO SECTIONS</Text>
+              <Text style={styles.railLabel}>{user.role} PORTAL</Text>
               {navItems.map((tab) => {
                 const active = activeTab === tab.id;
                 return (
@@ -435,11 +432,47 @@ export function App() {
                   onNotify={(m) => setWsBanner(m)}
                 />
               ) : null}
+              {activeTab === 'TECH_JOBS' ? (
+                <MaintenanceMfe
+                  bffBaseUrl={BFF_BASE_URL}
+                  token={token}
+                  user={user}
+                  mode="JOBS"
+                  onNotify={(m) => setWsBanner(m)}
+                />
+              ) : null}
+              {activeTab === 'TECH_AVAILABILITY' ? (
+                <MaintenanceMfe
+                  bffBaseUrl={BFF_BASE_URL}
+                  token={token}
+                  user={user}
+                  mode="AVAILABILITY"
+                  onNotify={(m) => setWsBanner(m)}
+                />
+              ) : null}
               {activeTab === 'GATEPASS' ? (
                 <GatePassMfe
                   bffBaseUrl={BFF_BASE_URL}
                   token={token}
                   user={user}
+                  onNotify={(m) => setWsBanner(m)}
+                />
+              ) : null}
+              {activeTab === 'GATE_CHECKPOINT' ? (
+                <GatePassMfe
+                  bffBaseUrl={BFF_BASE_URL}
+                  token={token}
+                  user={user}
+                  mode="CHECKPOINT"
+                  onNotify={(m) => setWsBanner(m)}
+                />
+              ) : null}
+              {activeTab === 'PACKAGE_BAY' ? (
+                <GatePassMfe
+                  bffBaseUrl={BFF_BASE_URL}
+                  token={token}
+                  user={user}
+                  mode="PACKAGES"
                   onNotify={(m) => setWsBanner(m)}
                 />
               ) : null}
@@ -450,85 +483,90 @@ export function App() {
                   onNotify={(m) => setWsBanner(m)}
                 />
               ) : null}
+              {activeTab === 'COPILOT' ? (
+                <CopilotPanel bffBaseUrl={BFF_BASE_URL} token={token} userRole={user.role} />
+              ) : null}
+              {activeTab === 'FORUM' ? (
+                <CommunityForumPanel
+                  bffBaseUrl={BFF_BASE_URL}
+                  token={token}
+                  userRole={user.role}
+                  onNotify={(m) => setWsBanner(m)}
+                />
+              ) : null}
+              {activeTab === 'ALERTS' ? (
+                <NotificationsPanel bffBaseUrl={BFF_BASE_URL} token={token} />
+              ) : null}
               {activeTab === 'PEOPLE' && user.role === 'ADMIN' ? (
                 <AdminUsersPanel
                   bffBaseUrl={BFF_BASE_URL}
                   token={token}
+                  mode="PEOPLE"
                   onNotify={(m) => setWsBanner(m)}
                 />
               ) : null}
-              {activeTab === 'COPILOT' ? (
-                <ScrollView style={styles.panel} contentContainerStyle={styles.panelContent}>
-                  <View style={styles.bezelOuter}>
-                    <View style={styles.bezelInner}>
-                      <Text style={styles.eyebrow}>ZERO-TRUST JWT BOUND</Text>
-                      <Text style={styles.panelTitle}>Resident AI Copilot</Text>
-                      <Text style={styles.muted}>
-                        Natural-language actions execute strictly within your authenticated unit and
-                        role scope.
-                      </Text>
-
-                      <View style={styles.chipGroup}>
-                        {[
-                          'Create a 2-hour delivery pass for Amazon',
-                          'Report a leaking bathroom tap',
-                          'Check my waiting packages',
-                          'Show my unpaid rent invoices',
-                          'Analyze unnecessary payments in Dec 2026',
-                          'Show my repair ticket status',
-                        ].map((chip) => (
-                          <TouchableOpacity
-                            key={chip}
-                            style={styles.promptChip}
-                            onPress={() => {
-                              setCopilotQuery(chip);
-                              void askCopilot(chip);
-                            }}
-                          >
-                            <Text style={styles.promptChipText}>{chip}</Text>
-                          </TouchableOpacity>
-                        ))}
-                      </View>
-
-                      <Text style={styles.inputLabel}>COMMAND PROMPT</Text>
-                      <TextInput
-                        style={styles.input}
-                        value={copilotQuery}
-                        onChangeText={setCopilotQuery}
-                        placeholder="Ask PropPulse Copilot..."
-                        placeholderTextColor={C.textPlaceholder}
-                      />
-                      <TouchableOpacity
-                        style={styles.primaryBtn}
-                        disabled={copilotLoading}
-                        onPress={() => void askCopilot()}
-                      >
-                        <Text style={styles.primaryBtnText}>
-                          {copilotLoading ? 'EXECUTING...' : 'RUN COPILOT ACTION  →'}
-                        </Text>
-                      </TouchableOpacity>
-
-                      {copilotResponse ? (
-                        <View style={styles.responseBox}>
-                          <View style={styles.brandRow}>
-                            <Text style={styles.eyebrow}>COPILOT OUTPUT</Text>
-                            {copilotResponse.toolExecuted ? (
-                              <Text style={styles.toolBadge}>{copilotResponse.toolExecuted}</Text>
-                            ) : null}
-                          </View>
-                          <Text style={styles.responseText}>{copilotResponse.answer}</Text>
-                          {copilotResponse.data ? (
-                            <Text selectable style={styles.dataPreview} numberOfLines={8}>
-                              {JSON.stringify(copilotResponse.data, null, 2)}
-                            </Text>
-                          ) : null}
-                        </View>
-                      ) : null}
-                    </View>
-                  </View>
-                </ScrollView>
+              {activeTab === 'SCHEDULE' && user.role === 'ADMIN' ? (
+                <AdminUsersPanel
+                  bffBaseUrl={BFF_BASE_URL}
+                  token={token}
+                  mode="SCHEDULE"
+                  onNotify={(m) => setWsBanner(m)}
+                />
               ) : null}
-              {activeTab === 'OPS' ? (
+              {activeTab === 'ADMIN_OVERVIEW' && user.role === 'ADMIN' ? (
+                <View style={styles.flex1}>
+                  <View style={styles.overviewSwitchRow}>
+                    <TouchableOpacity
+                      style={[
+                        styles.overviewSwitchBtn,
+                        adminOverviewTab === 'REPAIRS' && styles.overviewSwitchBtnActive,
+                      ]}
+                      onPress={() => setAdminOverviewTab('REPAIRS')}
+                    >
+                      <Text
+                        style={[
+                          styles.overviewSwitchText,
+                          adminOverviewTab === 'REPAIRS' && styles.overviewSwitchTextActive,
+                        ]}
+                      >
+                        Repairs Overview
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[
+                        styles.overviewSwitchBtn,
+                        adminOverviewTab === 'GATE' && styles.overviewSwitchBtnActive,
+                      ]}
+                      onPress={() => setAdminOverviewTab('GATE')}
+                    >
+                      <Text
+                        style={[
+                          styles.overviewSwitchText,
+                          adminOverviewTab === 'GATE' && styles.overviewSwitchTextActive,
+                        ]}
+                      >
+                        Gate & Package Overview
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                  {adminOverviewTab === 'REPAIRS' ? (
+                    <MaintenanceMfe
+                      bffBaseUrl={BFF_BASE_URL}
+                      token={token}
+                      user={user}
+                      onNotify={(m) => setWsBanner(m)}
+                    />
+                  ) : (
+                    <GatePassMfe
+                      bffBaseUrl={BFF_BASE_URL}
+                      token={token}
+                      user={user}
+                      onNotify={(m) => setWsBanner(m)}
+                    />
+                  )}
+                </View>
+              ) : null}
+              {activeTab === 'OPS' && user.role === 'ADMIN' ? (
                 <ScrollView style={styles.panel} contentContainerStyle={styles.panelContent}>
                   <View style={[styles.bentoGrid, isDesktop && styles.bentoRow]}>
                     <View style={[styles.bezelOuter, isDesktop && styles.flex1]}>
@@ -574,23 +612,14 @@ export function App() {
                           Triggers an admin-gated HTTP 500 on /bff/debug/simulate-error to verify
                           HighErrorRate alerting.
                         </Text>
-                        {user.role === 'ADMIN' ? (
-                          <TouchableOpacity
-                            style={styles.dangerBtn}
-                            onPress={() => void simulateAdminError()}
-                          >
-                            <Text style={styles.primaryBtnText}>
-                              Simulate 500 Error (Trigger Grafana Alert)
-                            </Text>
-                          </TouchableOpacity>
-                        ) : (
-                          <View style={styles.infoBox}>
-                            <Text style={styles.muted}>
-                              Sign in with the ADMIN account (admin) to enable the 500 alert
-                              simulation trigger.
-                            </Text>
-                          </View>
-                        )}
+                        <TouchableOpacity
+                          style={styles.dangerBtn}
+                          onPress={() => void simulateAdminError()}
+                        >
+                          <Text style={styles.primaryBtnText}>
+                            Simulate 500 Error (Trigger Grafana Alert)
+                          </Text>
+                        </TouchableOpacity>
                       </View>
                     </View>
                   </View>
@@ -642,7 +671,7 @@ const styles = StyleSheet.create({
     maxWidth: 480,
     borderWidth: 1,
     borderColor: 'rgba(185, 154, 99, 0.34)',
-    borderRadius: 4,
+    borderRadius: 14,
     overflow: 'hidden',
     backgroundColor: '#35151F',
   },
@@ -659,7 +688,7 @@ const styles = StyleSheet.create({
   },
   folioPanelWide: {
     flex: 46,
-    padding: 36,
+    padding: 42,
   },
   folioHero: { paddingVertical: 16, gap: 16 },
   folioTitle: {
@@ -690,7 +719,7 @@ const styles = StyleSheet.create({
   },
   ledgerPanelWide: {
     flex: 54,
-    padding: 40,
+    padding: 44,
     borderTopWidth: 0,
     borderLeftWidth: 1,
     borderLeftColor: 'rgba(185, 154, 99, 0.34)',
@@ -707,8 +736,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8E3E2',
     borderWidth: 1,
     borderColor: '#9E1C28',
-    borderRadius: 3,
-    padding: 10,
+    borderRadius: 10,
+    padding: 12,
   },
   ledgerErrorText: { color: '#9E1C28', fontSize: 13, fontWeight: '600' },
   ledgerFieldGroup: { gap: 4 },
@@ -720,22 +749,27 @@ const styles = StyleSheet.create({
   },
   ledgerPasswordRow: { flexDirection: 'row', alignItems: 'center' },
   ledgerInput: {
-    height: 44,
-    borderBottomWidth: 1,
+    height: 46,
+    borderWidth: 1,
+    borderColor: 'rgba(115, 87, 40, 0.24)',
+    borderBottomWidth: 1.5,
     borderBottomColor: 'rgba(115, 87, 40, 0.42)',
-    backgroundColor: 'rgba(250, 245, 236, 0.65)',
-    paddingHorizontal: 10,
+    borderRadius: 10,
+    backgroundColor: 'rgba(250, 245, 236, 0.78)',
+    paddingHorizontal: 14,
     fontSize: 15,
     fontWeight: '500',
     color: '#35151F',
   },
   ledgerTogglePw: {
-    height: 44,
-    paddingHorizontal: 12,
+    height: 46,
+    paddingHorizontal: 14,
+    marginLeft: 8,
     justifyContent: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(115, 87, 40, 0.42)',
-    backgroundColor: 'rgba(250, 245, 236, 0.65)',
+    borderWidth: 1,
+    borderColor: 'rgba(115, 87, 40, 0.24)',
+    borderRadius: 10,
+    backgroundColor: 'rgba(250, 245, 236, 0.78)',
   },
   ledgerTogglePwText: { color: '#735728', fontSize: 12, fontWeight: '700' },
   ledgerSubmitBtn: {
@@ -743,10 +777,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#35151F',
     borderWidth: 1,
     borderColor: '#B99A63',
-    borderRadius: 3,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 6,
+    marginTop: 8,
   },
   ledgerSubmitText: {
     color: '#F3EBDD',
@@ -948,8 +982,8 @@ const styles = StyleSheet.create({
   muted: { color: C.textMuted, fontSize: 13.5, lineHeight: 20 },
 
   panel: { flex: 1, backgroundColor: 'transparent' },
-  panelContent: { padding: 20, gap: 16 },
-  bentoGrid: { gap: 16 },
+  panelContent: { padding: 20, gap: 18, paddingBottom: 36 },
+  bentoGrid: { gap: 18 },
   bentoRow: { flexDirection: 'row', alignItems: 'flex-start' },
   flex1: { flex: 1 },
   bezelOuter: {
@@ -963,8 +997,8 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 3 },
   },
   bezelInner: {
-    padding: 18,
-    gap: 12,
+    padding: 20,
+    gap: 14,
   },
   panelTitle: {
     fontFamily: Platform.OS === 'web' ? PropPulseTheme.typography.serifFamily : undefined,
@@ -972,43 +1006,6 @@ const styles = StyleSheet.create({
     fontSize: 22,
     lineHeight: 28,
     letterSpacing: -0.2,
-  },
-  chipGroup: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  promptChip: {
-    minHeight: 36,
-    justifyContent: 'center',
-    backgroundColor: C.bgCanvas,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: R.pill,
-    borderWidth: 1,
-    borderColor: C.borderDefault,
-  },
-  promptChipText: { color: C.textSecondary, fontSize: 12, fontWeight: '600' },
-  inputLabel: { color: C.textMuted, fontSize: 11, fontWeight: '700', letterSpacing: 1.0 },
-  input: {
-    minHeight: PropPulseTheme.touch.minHeight,
-    backgroundColor: C.bgInput,
-    color: C.textPrimary,
-    borderWidth: 1,
-    borderColor: C.borderSubtle,
-    borderBottomWidth: 1.5,
-    borderBottomColor: C.borderDefault,
-    borderRadius: R.control,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-  },
-  primaryBtn: {
-    minHeight: PropPulseTheme.touch.minHeight,
-    backgroundColor: C.accentSolid,
-    borderWidth: 1,
-    borderColor: C.accentBrass,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: R.control,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   primaryBtnText: { color: C.textInverse, fontWeight: '700', fontSize: 12, letterSpacing: 1.0 },
   secondaryBtn: {
@@ -1032,44 +1029,6 @@ const styles = StyleSheet.create({
     borderRadius: R.control,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  infoBox: {
-    backgroundColor: C.bgCanvas,
-    borderRadius: R.control,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: C.borderSubtle,
-  },
-  responseBox: {
-    backgroundColor: C.bgCanvas,
-    padding: 14,
-    borderRadius: R.control,
-    borderWidth: 1,
-    borderColor: C.accentBorder,
-    gap: 6,
-  },
-  responseText: { color: C.textPrimary, fontSize: 13.5, lineHeight: 20, fontWeight: '500' },
-  toolBadge: {
-    color: C.accent,
-    fontSize: 10,
-    fontWeight: '700',
-    backgroundColor: C.accentSubtle,
-    borderWidth: 1,
-    borderColor: C.borderDefault,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: R.pill,
-    overflow: 'hidden',
-  },
-  dataPreview: {
-    color: C.textMuted,
-    fontSize: 11,
-    fontFamily: Platform.OS === 'web' ? PropPulseTheme.typography.monoFamily : 'monospace',
-    backgroundColor: C.bgInput,
-    padding: 10,
-    borderRadius: R.control,
-    borderWidth: 1,
-    borderColor: C.borderSubtle,
   },
 
   tabBar: {
@@ -1099,4 +1058,31 @@ const styles = StyleSheet.create({
   },
   tabText: { color: C.textOnWineMuted, fontSize: 11, fontWeight: '500' },
   tabTextActive: { color: C.accentBrassLight, fontWeight: '700' },
+  overviewSwitchRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 20,
+    paddingTop: 14,
+  },
+  overviewSwitchBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: R.pill,
+    backgroundColor: C.bgSurface,
+    borderWidth: 1,
+    borderColor: C.borderDefault,
+  },
+  overviewSwitchBtnActive: {
+    backgroundColor: C.accentSolid,
+    borderColor: C.accent,
+  },
+  overviewSwitchText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: C.textSecondary,
+  },
+  overviewSwitchTextActive: {
+    color: C.textInverse,
+    fontWeight: '700',
+  },
 });

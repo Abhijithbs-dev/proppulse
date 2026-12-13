@@ -1,5 +1,5 @@
 -- ==============================================================================
--- PropPulse PostgreSQL Schema & Seed Data (11 Tables)
+-- PropPulse PostgreSQL Schema & Seed Data (16 Tables)
 -- ICTAK RCG Hackathon — Project #16
 -- ==============================================================================
 
@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS users (
   has_daytime_household_member BOOLEAN NOT NULL DEFAULT FALSE,
   work_hours_start             TIME NOT NULL DEFAULT '09:00',
   work_hours_end               TIME NOT NULL DEFAULT '18:00',
+  address                      TEXT NULL,
+  is_active                    BOOLEAN NOT NULL DEFAULT TRUE,
   created_at                   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -248,6 +250,57 @@ CREATE TABLE IF NOT EXISTS package_items (
   notes                 TEXT NULL,
   received_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- 14. Guest & Courier Visits (Gate Pass + Walk-In Tracking)
+CREATE TABLE IF NOT EXISTS guest_visits (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  jti             UUID NULL UNIQUE,
+  unit_id         UUID NOT NULL REFERENCES units(id) ON DELETE CASCADE,
+  resident_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  guard_id        UUID NULL REFERENCES users(id) ON DELETE SET NULL,
+  visitor_name    VARCHAR(120) NOT NULL,
+  visitor_type    VARCHAR(20) NOT NULL CHECK (visitor_type IN ('GUEST', 'COURIER')),
+  phone           VARCHAR(30) NULL,
+  vehicle_details VARCHAR(120) NULL,
+  entry_time      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  exit_time       TIMESTAMPTZ NULL,
+  expires_at      TIMESTAMPTZ NULL,
+  status          VARCHAR(20) NOT NULL DEFAULT 'INSIDE' CHECK (status IN ('INSIDE', 'EXITED')),
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_guest_visits_unit_status ON guest_visits (unit_id, status);
+CREATE INDEX IF NOT EXISTS idx_guest_visits_status_entry ON guest_visits (status, entry_time DESC);
+
+-- 15. Community Notices
+CREATE TABLE IF NOT EXISTS community_notices (
+  id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  author_id  UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title      VARCHAR(200) NOT NULL,
+  body       TEXT NOT NULL,
+  category   VARCHAR(20) NOT NULL DEFAULT 'GENERAL' CHECK (category IN ('GENERAL', 'MAINTENANCE', 'SECURITY', 'URGENT')),
+  is_pinned  BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_community_notices_pinned_created
+  ON community_notices (is_pinned DESC, created_at DESC);
+
+-- 16. Notifications (Email & SMS Dispatch Log)
+CREATE TABLE IF NOT EXISTS notifications (
+  id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  channel    VARCHAR(16) NOT NULL CHECK (channel IN ('EMAIL', 'SMS')),
+  recipient  VARCHAR(160) NOT NULL,
+  subject    VARCHAR(200) NOT NULL,
+  message    TEXT NOT NULL,
+  event_type VARCHAR(64) NOT NULL,
+  status     VARCHAR(20) NOT NULL DEFAULT 'SENT',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_user_created
+  ON notifications (user_id, created_at DESC);
 
 -- ==============================================================================
 -- SEED DATA (Deterministic UUIDs for Reliable Local Demo & Integration Tests)

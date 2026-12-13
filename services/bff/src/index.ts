@@ -9,9 +9,12 @@ import { Pool } from 'pg';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
   CopilotQuerySchema,
+  CreateNoticeSchema,
   CreateUserSchema,
   DemoSwitchSchema,
   LoginSchema,
+  UpdateUserSchema,
+  WorldScheduleSchema,
   hashPassword,
   isValidUuid,
   verifyPassword,
@@ -203,16 +206,22 @@ app.post('/bff/auth/demo-switch', sensitiveLimiter, async (req, res, next) => {
       role: UserRole;
       unit_id: string | null;
       specialty: Specialty | null;
+      is_active: boolean;
     }>(
       parsed.data.userId
-        ? `SELECT id, name, role, unit_id, specialty FROM users WHERE id = $1 LIMIT 1`
-        : `SELECT id, name, role, unit_id, specialty FROM users WHERE role = $1 ORDER BY created_at ASC LIMIT 1`,
+        ? `SELECT id, name, role, unit_id, specialty, is_active FROM users WHERE id = $1 LIMIT 1`
+        : `SELECT id, name, role, unit_id, specialty, is_active FROM users WHERE role = $1 AND is_active = TRUE ORDER BY created_at ASC LIMIT 1`,
       [parsed.data.userId ?? parsed.data.role],
     );
 
     const u = userRes.rows[0];
     if (!u) {
       res.status(404).json({ error: 'Demo user not found for role' });
+      return;
+    }
+    if (u.is_active === false) {
+      securityBlockedTotal.inc({ reason: 'rbac' });
+      res.status(403).json({ error: 'Account access has been revoked by Admin.' });
       return;
     }
 
@@ -247,8 +256,10 @@ app.post('/bff/auth/login', sensitiveLimiter, async (req, res, next) => {
       role: UserRole;
       unit_id: string | null;
       specialty: Specialty | null;
+      is_active: boolean;
+      address: string | null;
     }>(
-      `SELECT id, name, username, password_hash, role, unit_id, specialty
+      `SELECT id, name, username, password_hash, role, unit_id, specialty, is_active, address
        FROM users
        WHERE LOWER(username) = LOWER($1)
        LIMIT 1`,
@@ -261,6 +272,11 @@ app.post('/bff/auth/login', sensitiveLimiter, async (req, res, next) => {
       res.status(401).json({ error: 'Invalid username or password' });
       return;
     }
+    if (u.is_active === false) {
+      securityBlockedTotal.inc({ reason: 'rbac' });
+      res.status(403).json({ error: 'Account access has been revoked by Admin.' });
+      return;
+    }
 
     const ctx: JwtUserContext = {
       sub: u.id,
@@ -270,7 +286,7 @@ app.post('/bff/auth/login', sensitiveLimiter, async (req, res, next) => {
       specialty: u.specialty,
     };
     const token = issueUserJwt(ctx);
-    res.json({ token, user: ctx, username: u.username });
+    res.json({ token, user: ctx, username: u.username, address: u.address });
   } catch (err) {
     next(err);
   }
@@ -492,6 +508,107 @@ app.get(
 );
 
 app.post(
+  '/bff/gate-passes/walk-in',
+  requireRoles('GUARD', 'ADMIN'),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const result = await forwardToCoreApi(req, '/internal/gate-passes/walk-in', {
+        method: 'POST',
+        body: req.body,
+      });
+      sendForwardResult(res, result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+app.post(
+  '/bff/gate-passes/visits/:id/exit',
+  requireRoles('GUARD', 'ADMIN'),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const visitId = String(req.params.id ?? '');
+      if (!isValidUuid(visitId)) {
+        res.status(400).json({ error: 'Invalid visit UUID' });
+        return;
+      }
+      const result = await forwardToCoreApi(req, `/internal/gate-passes/visits/${visitId}/exit`, {
+        method: 'POST',
+        body: req.body ?? {},
+      });
+      sendForwardResult(res, result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+// Community Forum (Notices)
+app.get('/bff/notices', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const result = await forwardToCoreApi(req, '/internal/notices');
+    sendForwardResult(res, result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post(
+  '/bff/notices',
+  requireRoles('ADMIN'),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const parsed = CreateNoticeSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid notice payload', details: parsed.error.flatten() });
+        return;
+      }
+      const result = await forwardToCoreApi(req, '/internal/notices', {
+        method: 'POST',
+        body: parsed.data,
+      });
+      sendForwardResult(res, result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+app.delete(
+  '/bff/notices/:id',
+  requireRoles('ADMIN'),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const noticeId = String(req.params.id ?? '');
+      if (!isValidUuid(noticeId)) {
+        res.status(400).json({ error: 'Invalid notice UUID' });
+        return;
+      }
+      const result = await forwardToCoreApi(req, `/internal/notices/${noticeId}`, {
+        method: 'DELETE',
+      });
+      sendForwardResult(res, result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+// Caller-Scoped Notifications (Email & SMS Log)
+app.get('/bff/notifications', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const result = await forwardToCoreApi(
+      req,
+      `/internal/notifications?userId=${encodeURIComponent(req.user!.sub)}`,
+    );
+    sendForwardResult(res, result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post(
   '/bff/packages/intake',
   requireRoles('GUARD', 'ADMIN'),
   async (req: AuthenticatedRequest, res, next) => {
@@ -610,7 +727,7 @@ app.get('/bff/expenses/ai-analysis', async (req: AuthenticatedRequest, res, next
   }
 });
 
-// Admin People Directory & Multi-Category User Creation
+// Admin People Directory, Access Revocation & World Schedule
 app.get('/bff/admin/users', requireRoles('ADMIN'), async (_req, res, next) => {
   try {
     const [usersRes, unitsRes] = await Promise.all([
@@ -620,14 +737,22 @@ app.get('/bff/admin/users', requireRoles('ADMIN'), async (_req, res, next) => {
         username: string | null;
         email: string;
         phone: string;
+        address: string | null;
         role: UserRole;
         specialty: Specialty | null;
         unit_id: string | null;
         unit_number: string | null;
+        is_active: boolean;
+        household_work_profile: string;
+        work_hours_start: string;
+        work_hours_end: string;
         created_at: string;
       }>(
-        `SELECT u.id, u.name, u.username, u.email, u.phone, u.role, u.specialty,
-                u.unit_id, un.unit_number, u.created_at
+        `SELECT u.id, u.name, u.username, u.email, u.phone, u.address, u.role, u.specialty,
+                u.unit_id, un.unit_number, u.is_active, u.household_work_profile,
+                TO_CHAR(u.work_hours_start, 'HH24:MI') AS work_hours_start,
+                TO_CHAR(u.work_hours_end, 'HH24:MI') AS work_hours_end,
+                u.created_at
          FROM users u
          LEFT JOIN units un ON un.id = u.unit_id
          ORDER BY u.role ASC, u.name ASC`,
@@ -661,18 +786,38 @@ app.post('/bff/admin/users', sensitiveLimiter, requireRoles('ADMIN'), async (req
     }
 
     const pwHash = hashPassword(data.password);
-    const ins = await pgPool.query(
+    const ins = await pgPool.query<{
+      id: string;
+      name: string;
+      username: string | null;
+      email: string;
+      phone: string;
+      address: string | null;
+      role: UserRole;
+      specialty: Specialty | null;
+      unit_id: string | null;
+      is_active: boolean;
+      household_work_profile: string;
+      work_hours_start: string;
+      work_hours_end: string;
+      created_at: string;
+    }>(
       `INSERT INTO users (
-         name, username, password_hash, email, phone, role, specialty, unit_id,
+         name, username, password_hash, email, phone, address, role, specialty, unit_id,
          household_work_profile, has_daytime_household_member
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-       RETURNING id, name, username, email, phone, role, specialty, unit_id, created_at`,
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       RETURNING id, name, username, email, phone, address, role, specialty, unit_id, is_active,
+                 household_work_profile,
+                 TO_CHAR(work_hours_start, 'HH24:MI') AS work_hours_start,
+                 TO_CHAR(work_hours_end, 'HH24:MI') AS work_hours_end,
+                 created_at`,
       [
         data.name,
         data.username,
         pwHash,
         data.email,
         data.phone,
+        data.address ?? null,
         data.role,
         data.role === 'TECHNICIAN' ? data.specialty : null,
         data.role === 'RESIDENT' ? data.unitId : null,
@@ -680,13 +825,204 @@ app.post('/bff/admin/users', sensitiveLimiter, requireRoles('ADMIN'), async (req
         data.hasDaytimeHouseholdMember,
       ],
     );
-    res.status(201).json({ user: ins.rows[0] });
+
+    const createdUser = ins.rows[0]!;
+    const welcomeMsg = `Welcome to PropPulse Crestwood Residency, ${createdUser.name}! Your ${createdUser.role} account (${createdUser.username ?? ''}) is now active.`;
+    const notificationInserts: Promise<unknown>[] = [];
+    if (createdUser.email) {
+      notificationInserts.push(
+        pgPool.query(
+          `INSERT INTO notifications (user_id, channel, recipient, subject, message, event_type, status)
+           VALUES ($1, 'EMAIL', $2, 'Welcome to PropPulse Crestwood Residency', $3, 'user.welcome', 'SENT')`,
+          [createdUser.id, createdUser.email, welcomeMsg],
+        ),
+      );
+    }
+    if (createdUser.phone) {
+      notificationInserts.push(
+        pgPool.query(
+          `INSERT INTO notifications (user_id, channel, recipient, subject, message, event_type, status)
+           VALUES ($1, 'SMS', $2, 'Welcome to PropPulse', $3, 'user.welcome', 'SENT')`,
+          [createdUser.id, createdUser.phone, welcomeMsg],
+        ),
+      );
+    }
+    if (notificationInserts.length > 0) {
+      await Promise.all(notificationInserts);
+    }
+
+    res.status(201).json({ user: createdUser });
   } catch (err: unknown) {
     const pgCode = (err as { code?: string })?.code;
     if (pgCode === '23505') {
       res.status(409).json({ error: 'Username or email already exists' });
       return;
     }
+    next(err);
+  }
+});
+
+app.patch('/bff/admin/users/:id', sensitiveLimiter, requireRoles('ADMIN'), async (req, res, next) => {
+  try {
+    const userId = String(req.params.id ?? '');
+    if (!isValidUuid(userId)) {
+      res.status(400).json({ error: 'Invalid user UUID' });
+      return;
+    }
+
+    const parsed = UpdateUserSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid user update payload', details: parsed.error.flatten() });
+      return;
+    }
+
+    const data = parsed.data;
+    const updates: string[] = [];
+    const values: unknown[] = [];
+    const addField = (col: string, val: unknown) => {
+      values.push(val);
+      updates.push(`${col} = $${values.length}`);
+    };
+
+    if (data.name !== undefined) addField('name', data.name);
+    if (data.email !== undefined) addField('email', data.email);
+    if (data.phone !== undefined) addField('phone', data.phone);
+    if (data.address !== undefined) addField('address', data.address);
+    if (data.role !== undefined) addField('role', data.role);
+    if (data.specialty !== undefined) addField('specialty', data.specialty);
+    if (data.unitId !== undefined) addField('unit_id', data.unitId);
+    if (data.isActive !== undefined) addField('is_active', data.isActive);
+    if (data.householdWorkProfile !== undefined) {
+      addField('household_work_profile', data.householdWorkProfile);
+      addField('has_daytime_household_member', data.householdWorkProfile !== 'WORKING_PROFESSIONAL');
+    }
+    if (data.workHoursStart !== undefined) addField('work_hours_start', data.workHoursStart);
+    if (data.workHoursEnd !== undefined) addField('work_hours_end', data.workHoursEnd);
+
+    if (updates.length === 0) {
+      res.status(400).json({ error: 'No updatable fields provided' });
+      return;
+    }
+
+    values.push(userId);
+    const upd = await pgPool.query(
+      `UPDATE users
+       SET ${updates.join(', ')}
+       WHERE id = $${values.length}
+       RETURNING id, name, username, email, phone, address, role, specialty, unit_id, is_active,
+                 household_work_profile,
+                 TO_CHAR(work_hours_start, 'HH24:MI') AS work_hours_start,
+                 TO_CHAR(work_hours_end, 'HH24:MI') AS work_hours_end,
+                 created_at`,
+      values,
+    );
+
+    if (upd.rows.length === 0) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+
+    res.json({ user: upd.rows[0] });
+  } catch (err: unknown) {
+    const pgCode = (err as { code?: string })?.code;
+    if (pgCode === '23505') {
+      res.status(409).json({ error: 'Email already exists' });
+      return;
+    }
+    next(err);
+  }
+});
+
+app.put('/bff/admin/schedule', sensitiveLimiter, requireRoles('ADMIN'), async (req, res, next) => {
+  try {
+    const parsed = WorldScheduleSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid schedule payload', details: parsed.error.flatten() });
+      return;
+    }
+
+    const data = parsed.data;
+    const hasHours = data.workHoursStart !== undefined || data.workHoursEnd !== undefined;
+    const hasSlots = Array.isArray(data.slots) && data.slots.length > 0;
+
+    if (!hasHours && !hasSlots) {
+      res.status(400).json({ error: 'Provide workHoursStart/workHoursEnd or slots to update' });
+      return;
+    }
+
+    let workHoursUpdated = 0;
+    if (hasHours) {
+      const hourUpdates: string[] = [];
+      const hourValues: unknown[] = [];
+      if (data.workHoursStart !== undefined) {
+        hourValues.push(data.workHoursStart);
+        hourUpdates.push(`work_hours_start = $${hourValues.length}`);
+      }
+      if (data.workHoursEnd !== undefined) {
+        hourValues.push(data.workHoursEnd);
+        hourUpdates.push(`work_hours_end = $${hourValues.length}`);
+      }
+
+      if (data.userId) {
+        hourValues.push(data.userId);
+        const upd = await pgPool.query(
+          `UPDATE users SET ${hourUpdates.join(', ')} WHERE id = $${hourValues.length} RETURNING id`,
+          hourValues,
+        );
+        if (upd.rows.length === 0) {
+          res.status(404).json({ error: 'Target user not found' });
+          return;
+        }
+        workHoursUpdated = upd.rowCount ?? 1;
+      } else {
+        const upd = await pgPool.query(
+          `UPDATE users SET ${hourUpdates.join(', ')} WHERE is_active = TRUE`,
+          hourValues,
+        );
+        workHoursUpdated = upd.rowCount ?? 0;
+      }
+    }
+
+    let slotsUpserted = 0;
+    if (hasSlots) {
+      if (!data.userId) {
+        res.status(400).json({ error: 'userId is required when assigning availability slots' });
+        return;
+      }
+      const userRes = await pgPool.query<{ id: string; role: UserRole }>(
+        `SELECT id, role FROM users WHERE id = $1 LIMIT 1`,
+        [data.userId],
+      );
+      const targetUser = userRes.rows[0];
+      if (!targetUser) {
+        res.status(404).json({ error: 'Target user not found' });
+        return;
+      }
+      if (targetUser.role !== 'TECHNICIAN' && targetUser.role !== 'RESIDENT') {
+        res.status(400).json({ error: 'Availability slots can only be assigned to TECHNICIAN or RESIDENT' });
+        return;
+      }
+
+      for (const slot of data.slots!) {
+        await pgPool.query(
+          `INSERT INTO availability_slots (user_id, role, slot_date, start_time, end_time, is_booked)
+           VALUES ($1, $2, $3, $4, $5, FALSE)
+           ON CONFLICT (user_id, slot_date, start_time, end_time)
+           DO UPDATE SET updated_at = NOW()`,
+          [targetUser.id, targetUser.role, slot.slotDate, slot.startTime, slot.endTime],
+        );
+        slotsUpserted += 1;
+      }
+      await redis.del('bff:availability:slots:TECHNICIAN', 'bff:availability:slots:RESIDENT');
+    }
+
+    res.json({
+      updated: true,
+      userId: data.userId ?? null,
+      workHoursUpdated,
+      slotsUpserted,
+    });
+  } catch (err) {
     next(err);
   }
 });

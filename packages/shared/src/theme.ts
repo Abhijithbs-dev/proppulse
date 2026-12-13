@@ -107,11 +107,11 @@ export const PropPulseTypography = {
 
 const sharedMetrics = {
   radii: {
-    bezelOuter: 4,
-    bezelInner: 4,
-    card: 4,
-    control: 3,
-    pill: 3,
+    bezelOuter: 14,
+    bezelInner: 12,
+    card: 12,
+    control: 10,
+    pill: 999,
   },
   spacing: {
     xs: 4,
